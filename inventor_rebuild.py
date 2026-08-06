@@ -589,6 +589,36 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
     target_dims = targets
     dimension_records = list(monitor_dimensions or targets)
     direct_discovered_names: set[str] = set()
+    fixed_parameter_names: set[str] = set()
+    initial_parameter_expressions = {
+        record["name"]: text(get(record["param"], "Expression"))
+        for record in parameters
+    }
+
+    def save_checkpoint() -> None:
+        """Save the last accepted state so a later rollback cannot lose progress."""
+        if output_part is None or output_drawing is None:
+            return
+        try:
+            part.Save()
+            drawing.Save()
+            logging.info("Сохранена контрольная точка после принятого изменения")
+        except Exception:
+            logging.exception("Не удалось сохранить контрольную точку")
+
+    def log_iteration_table(iteration: int, values: np.ndarray) -> None:
+        logging.info("Текущее состояние после итерации %s:", iteration)
+        logging.info("№ | Размер | Цель | Текущее | Ошибка | Статус")
+        for index, (target, value) in enumerate(zip(targets, values), start=1):
+            low = float(target.get("target_min_mm", target["target_mm"]))
+            high = float(target.get("target_max_mm", target["target_mm"]))
+            error = abs(float(value) - float(target["target_mm"]))
+            status = "в диапазоне" if low - tolerance_mm <= value <= high + tolerance_mm else "вне диапазона"
+            logging.info(
+                "%s | %s | %.6g | %.6g | %.6g | %s",
+                index, target.get("label", target.get("old_text", "")),
+                target["target_mm"], value, error, status,
+            )
 
     def refresh_after_rollback() -> None:
         nonlocal part, drawing, parameters, dimension_records
@@ -622,6 +652,21 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
     direct_parameter_by_row: dict[int, dict[str, Any]] = {}
 
     def finish(values: np.ndarray):
+        # Fixed parameters are never part of the solution and are restored
+        # from the original model before returning the result.
+        restored = []
+        for record in parameters:
+            name = record["name"]
+            if name in fixed_parameter_names and name in initial_parameter_expressions:
+                try:
+                    record["param"].Expression = initial_parameter_expressions[name]
+                    restored.append(name)
+                except Exception:
+                    logging.exception("Не удалось восстановить фиксированный параметр %s", name)
+        if restored:
+            rebuild(app, part, drawing)
+            values = measure(target_dims)
+            logging.info("Восстановлены исходные значения фиксированных параметров: %s", ", ".join(restored))
         if solve_report is not None:
             solve_report["initial_values"] = base.copy()
             solve_report["target_values"] = target_values.copy()
@@ -656,6 +701,8 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
         parameter_count = len(parameters)
         for j in range(parameter_count):
             record = parameters[j]
+            if record["name"] in fixed_parameter_names:
+                continue
             old_expression = text(get(record["param"], "Expression"))
             perturbation_valid = True
             try:
@@ -749,13 +796,41 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             )
             if all_targets_in_range(current):
                 return finish(current)
+            save_checkpoint()
             continue
+
+        inactive_columns = [
+            column for column in range(jacobian.shape[1])
+            if float(np.max(np.abs(jacobian[:, column]))) < 1e-8
+        ]
+        newly_fixed = []
+        for column in inactive_columns:
+            name = parameters[column]["name"]
+            if name not in fixed_parameter_names:
+                fixed_parameter_names.add(name)
+                newly_fixed.append(name)
+        if newly_fixed:
+            logging.info(
+                "Параметры без влияния на целевые размеры зафиксированы: %s",
+                ", ".join(newly_fixed),
+            )
+            for record in parameters:
+                if record["name"] in fixed_parameter_names:
+                    expression = initial_parameter_expressions.get(record["name"])
+                    if expression:
+                        record["param"].Expression = expression
+            rebuild(app, part, drawing)
+            current = measure(target_dims)
+            residual = target_values - current
+            jacobian[:, inactive_columns] = 0.0
 
         delta, *_ = np.linalg.lstsq(jacobian, residual, rcond=None)
         if not len(parameters):
             raise RuntimeError("Не осталось параметров для остаточного решения")
         if not np.isfinite(delta).all() or np.max(np.abs(delta)) < 1e-9:
             raise RuntimeError("Матрица чувствительности не дает ненулевого решения")
+        if inactive_columns:
+            delta[inactive_columns] = 0.0
         old_error = float(np.max(np.abs(residual)))
         old_metric = float(np.sqrt(np.mean(np.square(residual))))
         base_expressions = [text(get(record["param"], "Expression")) for record in parameters]
@@ -805,6 +880,8 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             "Итерация %s принята с alpha=%.5g: RMS %.6f -> %.6f мм; max=%.6f мм",
             iteration + 1, accepted_alpha, old_metric, new_metric, new_error,
         )
+        save_checkpoint()
+        log_iteration_table(iteration + 1, candidate)
         for record in parameters:
             record.pop("iteration_expression", None)
     return finish(measure(target_dims))
