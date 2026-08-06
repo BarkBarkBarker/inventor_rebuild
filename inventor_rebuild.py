@@ -49,6 +49,7 @@ class Change:
     new_text: str = ""
     new_min_mm: float | None = None
     new_max_mm: float | None = None
+    unit: str = "mm"
 
 
 def text(value: Any) -> str:
@@ -90,12 +91,37 @@ def parse_mm(value: Any, average_range: bool = False) -> float | None:
         return None
 
 
-def parse_measurement_range(value: Any) -> tuple[float, float, float] | None:
+def parse_angle_deg(value: Any) -> float | None:
+    s = text(value).replace(",", ".")
+    if not s or not re.search(r"(?:°|deg|рад|rad)", s, re.I):
+        return None
+    match = re.search(r"[-+]?(?:\d+(?:\.\d+)?|\.\d+)", s)
+    if not match:
+        return None
+    degrees = float(match.group(0))
+    minute_match = re.search(r"°\s*(\d+(?:\.\d+)?)\s*['′]", s)
+    if minute_match:
+        degrees += float(minute_match.group(1)) / 60.0
+    return degrees
+
+
+def parse_measurement_range(value: Any, unit: str = "mm") -> tuple[float, float, float] | None:
     """Return (minimum, midpoint, maximum) for a measured Excel value."""
     if value is None:
         return None
     s = text(value).replace("−", "-").replace(",", ".")
-    if not s or re.search(r"(?:°|deg|рад|rad|ra\s*\d|rа\s*\d)", s, re.I):
+    if not s:
+        return None
+    if unit == "deg":
+        parts = re.split(r"\.\.\.|\.\.\|…", s)
+        values = [parse_angle_deg(part) for part in parts]
+        values = [item for item in values if item is not None]
+        if len(values) >= 2:
+            low, high = sorted(values[:2])
+            return low, (low + high) / 2.0, high
+        value_deg = parse_angle_deg(s)
+        return (value_deg, value_deg, value_deg) if value_deg is not None else None
+    if re.search(r"(?:°|deg|рад|rad|ra\s*\d|rа\s*\d)", s, re.I):
         return None
     if not re.match(r"^\s*(?:[-+]?\d|[rр]\s*(?:a|а)?\s*[-+]?\d)", s, re.I):
         return None
@@ -140,8 +166,9 @@ def parse_rows(rows: Iterable[Sequence[Any]]) -> list[Change]:
         for row_no, row in enumerate(rows[header_row + 1:], header_row + 2):
             old_raw = row[old_col] if old_col < len(row) else None
             new_raw = row[new_col] if new_col < len(row) else None
-            old = parse_mm(old_raw)
-            measured_range = parse_measurement_range(new_raw)
+            unit = "deg" if parse_angle_deg(old_raw) is not None else "mm"
+            old = parse_angle_deg(old_raw) if unit == "deg" else parse_mm(old_raw)
+            measured_range = parse_measurement_range(new_raw, unit)
             new = measured_range[1] if measured_range else parse_mm(new_raw, average_range=True)
             # Non-linear rows (angles, material, notes) are outside the first
             # linear solver and are ignored when both cells are non-linear.
@@ -153,6 +180,7 @@ def parse_rows(rows: Iterable[Sequence[Any]]) -> list[Change]:
                 old, new, row_no, old_text=text(old_raw), new_text=text(new_raw),
                 new_min_mm=measured_range[0] if measured_range else new,
                 new_max_mm=measured_range[2] if measured_range else new,
+                unit=unit,
             ))
         if not changes:
             raise ValueError("Таблица содержит заголовки old/new, но не содержит строк изменений")
@@ -314,11 +342,11 @@ def apply_final_drawing_tolerances(
         tolerance = get(target["dim"], "Tolerance")
         if tolerance is None:
             continue
-        # Inventor's internal length unit is centimetres; deviations are
-        # measured from the current final nominal value.
-        upper_cm = (high - float(nominal)) / 10.0
-        lower_cm = (low - float(nominal)) / 10.0
-        tolerance.SetToDeviation(upper_cm, lower_cm)
+        # Inventor stores lengths in centimetres and angles in radians.
+        factor = math.pi / 180.0 if target.get("unit") == "deg" else 0.1
+        upper_internal = (high - float(nominal)) * factor
+        lower_internal = (low - float(nominal)) * factor
+        tolerance.SetToDeviation(upper_internal, lower_internal)
         applied += 1
     logging.info(
         "Допуски итогового чертежа: сброшено=%s, нанесено по таблице=%s",
@@ -401,14 +429,22 @@ def all_part_parameters(part: Any, dimensions: Sequence[dict[str, Any]] | None =
                 value = float(p.Value)
             except Exception:
                 continue
-            if not math.isfinite(value) or re.search(r"deg|rad|°", expr, re.I):
+            if not math.isfinite(value):
                 continue
             result.append({"param": p, "name": text(get(p, "Name", "Unnamed")),
-                           "expression": expr, "value_cm": value})
+                           "expression": expr, "value_cm": value,
+                           "unit": "deg" if re.search(r"deg|rad|°", expr, re.I) else "mm"})
     if dimensions:
-        drawing_values = [float(d["value_mm"]) for d in dimensions]
         for record in result:
-            value_mm = record["value_cm"] * 10.0
+            factor = 180.0 / math.pi if record.get("unit") == "deg" else 10.0
+            value_mm = record["value_cm"] * factor
+            drawing_values = [
+                float(d["value_mm"]) for d in dimensions
+                if d.get("unit", "mm") == record.get("unit", "mm")
+            ]
+            if not drawing_values:
+                record["priority_distance_mm"] = float("inf")
+                continue
             distance = min(
                 abs(value_mm - drawing_value) for drawing_value in drawing_values
             )
@@ -418,12 +454,13 @@ def all_part_parameters(part: Any, dimensions: Sequence[dict[str, Any]] | None =
 
 
 def param_mm(record: dict[str, Any]) -> float:
-    # Inventor's database length unit is cm; Parameter.Value is therefore cm.
-    return float(record["param"].Value) * 10.0
+    factor = 180.0 / math.pi if record.get("unit") == "deg" else 10.0
+    return float(record["param"].Value) * factor
 
 
 def set_param_mm(record: dict[str, Any], value_mm: float) -> None:
-    record["param"].Expression = f"{value_mm:.9f} mm"
+    unit = "deg" if record.get("unit") == "deg" else "mm"
+    record["param"].Expression = f"{value_mm:.9f} {unit}"
 
 
 def drawing_dimensions(drawing: Any) -> list[dict[str, Any]]:
@@ -441,15 +478,18 @@ def drawing_dimensions(drawing: Any) -> list[dict[str, Any]]:
             value = get(dim, "ModelValue", None)
             if value is None:
                 value = get(dim, "Value", None)
+            unit = "deg" if re.search(r"deg|rad|°", display, re.I) else "mm"
             try:
-                value_mm = float(value) * 10.0
+                factor = 180.0 / math.pi if unit == "deg" else 10.0
+                value_mm = float(value) * factor
             except (TypeError, ValueError):
-                value_mm = parse_mm(display)
-            if value_mm is None or re.search(r"deg|rad|°", display, re.I):
+                value_mm = parse_angle_deg(display) if unit == "deg" else parse_mm(display)
+            if value_mm is None:
                 continue
             result.append({"source_index": len(result),
                            "sheet": text(get(sheet, "Name", "Sheet")),
                            "dim": dim, "value_mm": float(value_mm), "text": display,
+                           "unit": unit,
                            "tolerance_mm": dimension_tolerance_mm(dim),
                            "attached_initial": get(dim, "Attached", None)})
     return result
@@ -481,9 +521,20 @@ def normalize_dimension_text(value: Any) -> str:
 def match_changes(dimensions: Sequence[dict[str, Any]], changes: Sequence[Change], tol_mm: float) -> list[dict[str, Any]]:
     used: set[int] = set()
     matches = []
+
+    def change_key(change: Change) -> tuple[Any, ...]:
+        return (
+            change.unit,
+            round(change.old_mm, 9),
+            round(change.new_min_mm if change.new_min_mm is not None else change.new_mm, 9),
+            round(change.new_max_mm if change.new_max_mm is not None else change.new_mm, 9),
+        )
+
     for change in changes:
         candidates = [i for i, d in enumerate(dimensions)
-                      if i not in used and abs(d["value_mm"] - change.old_mm) <= tol_mm]
+                      if i not in used
+                      and d.get("unit", "mm") == change.unit
+                      and abs(d["value_mm"] - change.old_mm) <= tol_mm]
         if len(candidates) > 1 and change.old_text:
             requested = normalize_dimension_text(change.old_text)
             exact = [i for i in candidates
@@ -506,6 +557,20 @@ def match_changes(dimensions: Sequence[dict[str, Any]], changes: Sequence[Change
             if tolerance_matches:
                 candidates = tolerance_matches
         if len(candidates) != 1:
+            identical_remaining = sum(
+                change_key(other) == change_key(change)
+                for other in changes
+            )
+            if len(candidates) > 1 and identical_remaining >= len(candidates):
+                chosen = candidates[0]
+                logging.warning(
+                    "Неоднозначность строки Excel %s разрешена произвольно: "
+                    "%s одинаковых строк имеют одинаковый номинал и диапазон",
+                    change.row, identical_remaining,
+                )
+                used.add(chosen)
+                matches.append({"dimension_index": chosen, "change": change})
+                continue
             details = ", ".join(dimensions[i].get("text", "") for i in candidates)
             if candidates:
                 logging.warning(
@@ -567,14 +632,18 @@ def measure(dimensions: Sequence[dict[str, Any]]) -> np.ndarray:
         if value is None:
             value = get(d["dim"], "Value", None)
         try:
-            values.append(float(value) * 10.0)
+            factor = 180.0 / math.pi if d.get("unit") == "deg" else 10.0
+            values.append(float(value) * factor)
         except (TypeError, ValueError):
-            values.append(parse_mm(dimension_display_text(d["dim"])) or np.nan)
+            display = dimension_display_text(d["dim"])
+            fallback = parse_angle_deg(display) if d.get("unit") == "deg" else parse_mm(display)
+            values.append(fallback if fallback is not None else np.nan)
     return np.asarray(values, dtype=float)
 
 
 def find_direct_pairs(jacobian: np.ndarray, current_values: np.ndarray,
                       parameters: Sequence[dict[str, Any]],
+                      target_units: Sequence[str] | None = None,
                       value_tolerance_mm: float = 0.02,
                       slope_tolerance: float = 0.20,
                       cross_influence_tolerance: float = 0.05) -> list[dict[str, Any]]:
@@ -582,6 +651,8 @@ def find_direct_pairs(jacobian: np.ndarray, current_values: np.ndarray,
     candidates = []
     for row, drawing_value in enumerate(current_values):
         for column, record in enumerate(parameters):
+            if target_units is not None and record.get("unit", "mm") != target_units[row]:
+                continue
             parameter_value = param_mm(record)
             diagonal = float(jacobian[row, column])
             off_diagonal = np.delete(np.abs(jacobian[:, column]), row)
@@ -765,8 +836,9 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                     # COM object is invalid and has already been discarded.
                     pass
 
+        target_units = [target.get("unit", "mm") for target in targets]
         direct_pairs = [
-            pair for pair in find_direct_pairs(jacobian, current, parameters)
+            pair for pair in find_direct_pairs(jacobian, current, parameters, target_units)
             if parameters[pair["column"]]["name"] not in direct_discovered_names
         ]
         accepted_direct_names = set()
