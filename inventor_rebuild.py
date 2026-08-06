@@ -39,21 +39,6 @@ class ModelIntegrityError(RuntimeError):
     """Raised when a drawing dimension loses its model association."""
 
 
-BAD_HEALTH_STATUSES = {
-    11777,  # kUnknownHealth
-    11779,  # kOutOfDateHealth
-    11780,  # kDriverLostHealth
-    11781,  # kInErrorHealth
-    11782,  # kDeletedHealth
-    11783,  # kCannotComputeHealth
-    11785,  # kBeyondStopNodeHealth
-    11786,  # kInconsistentHealth
-    11787,  # kRedundantHealth
-    11789,  # kInvalidLimitsHealth
-    11790,  # kJointDOFLockedHealth
-}
-
-
 @dataclass(frozen=True)
 class Change:
     old_mm: float
@@ -64,7 +49,6 @@ class Change:
     new_text: str = ""
     new_min_mm: float | None = None
     new_max_mm: float | None = None
-    unit: str = "mm"
 
 
 def text(value: Any) -> str:
@@ -78,38 +62,32 @@ def normalize_header(value: Any) -> str:
 
 
 def parse_mm(value: Any, average_range: bool = False) -> float | None:
-    """Parse a linear value, accepting decimal comma and radius notation."""
+    """Parse a linear value; optionally average a measured min/max range."""
     if value is None:
         return None
     s = text(value).replace("−", "-")
-    if not s or re.search(r"(?:°|deg|рад|rad)", s, re.I):
+    if not s:
         return None
+    # Ignore identifiers/material notes such as ``№10783`` and ``сталь 65``.
     if not re.match(r"^\s*(?:[-+]?\d|[rр]\s*(?:a|а)?\s*[-+]?\d)", s, re.I):
         return None
-    # Surface roughness (Ra...) is not a dimensional value.
     if re.match(r"^\s*r(?:a|а)\s*[-+]?\d", s, re.I):
         return None
-    s = re.sub(r"^\s*r\s*", "", s, flags=re.I)
-    numbers = re.findall(r"[-+]?(?:\d+(?:[.,]\d+)?|[.,]\d+)", s)
+    if re.search(r"(?:°|deg|рад|rad)", s, re.I):
+        return None
+    # R1, R0.5 and Ra6.3 are not unambiguously linear dimensions here.
+    if re.match(r"^\s*r(?:a|а)?\s*[-+]?\d", s, re.I):
+        s = re.sub(r"^\s*r(?:a|а)?\s*", "", s, flags=re.I)
+    s = s.replace(",", ".")
+    numbers = re.findall(r"[-+]?(?:\d+(?:\.\d+)?|\.\d+)", s)
     if not numbers:
         return None
-    values = [float(number.replace(",", ".")) for number in numbers[:2]]
-    return sum(values) / len(values) if average_range and len(values) >= 2 else values[0]
-
-
-def parse_angle_deg(value: Any) -> float | None:
-    """Parse an angle written in degrees, optionally with arc minutes."""
-    s = text(value).replace(",", ".")
-    if not s or not re.search(r"(?:°|deg|рад|rad)", s, re.I):
+    try:
+        if average_range and len(numbers) >= 2:
+            return (float(numbers[0]) + float(numbers[1])) / 2.0
+        return float(numbers[0])
+    except ValueError:
         return None
-    match = re.search(r"[-+]?(?:\d+(?:\.\d+)?|\.\d+)", s)
-    if not match:
-        return None
-    degrees = float(match.group(0))
-    minute_match = re.search(r"°\s*(\d+(?:\.\d+)?)\s*['′]", s)
-    if minute_match:
-        degrees += float(minute_match.group(1)) / 60.0
-    return degrees
 
 
 def parse_measurement_range(value: Any) -> tuple[float, float, float] | None:
@@ -117,18 +95,7 @@ def parse_measurement_range(value: Any) -> tuple[float, float, float] | None:
     if value is None:
         return None
     s = text(value).replace("−", "-").replace(",", ".")
-    if not s:
-        return None
-    if re.search(r"(?:°|deg|рад|rad)", s, re.I):
-        parts = re.split(r"\.\.\.|\.\.\|…", s)
-        values = [parse_angle_deg(part) for part in parts]
-        values = [value for value in values if value is not None]
-        if len(values) >= 2:
-            low, high = sorted(values[:2])
-            return low, (low + high) / 2.0, high
-        value = parse_angle_deg(s)
-        return (value, value, value) if value is not None else None
-    if re.match(r"^\s*r(?:a|а)\s*[-+]?\d", s, re.I):
+    if not s or re.search(r"(?:°|deg|рад|rad|ra\s*\d|rа\s*\d)", s, re.I):
         return None
     if not re.match(r"^\s*(?:[-+]?\d|[rр]\s*(?:a|а)?\s*[-+]?\d)", s, re.I):
         return None
@@ -173,8 +140,7 @@ def parse_rows(rows: Iterable[Sequence[Any]]) -> list[Change]:
         for row_no, row in enumerate(rows[header_row + 1:], header_row + 2):
             old_raw = row[old_col] if old_col < len(row) else None
             new_raw = row[new_col] if new_col < len(row) else None
-            unit = "deg" if parse_angle_deg(old_raw) is not None else "mm"
-            old = parse_angle_deg(old_raw) if unit == "deg" else parse_mm(old_raw)
+            old = parse_mm(old_raw)
             measured_range = parse_measurement_range(new_raw)
             new = measured_range[1] if measured_range else parse_mm(new_raw, average_range=True)
             # Non-linear rows (angles, material, notes) are outside the first
@@ -187,7 +153,6 @@ def parse_rows(rows: Iterable[Sequence[Any]]) -> list[Change]:
                 old, new, row_no, old_text=text(old_raw), new_text=text(new_raw),
                 new_min_mm=measured_range[0] if measured_range else new,
                 new_max_mm=measured_range[2] if measured_range else new,
-                unit=unit,
             ))
         if not changes:
             raise ValueError("Таблица содержит заголовки old/new, но не содержит строк изменений")
@@ -308,19 +273,18 @@ def inspect_dimension(dim: Any) -> dict[str, Any]:
     return result
 
 
-def dimension_tolerance_mm(dim: Any, unit: str = "mm") -> tuple[float, float]:
+def dimension_tolerance_mm(dim: Any) -> tuple[float, float]:
     """Return absolute (upper, lower) tolerance values in millimetres."""
     tolerance = get(dim, "Tolerance")
     try:
-        upper = abs(float(get(tolerance, "Upper", 0.0)))
+        upper = abs(float(get(tolerance, "Upper", 0.0))) * 10.0
     except (TypeError, ValueError):
         upper = 0.0
     try:
-        lower = abs(float(get(tolerance, "Lower", 0.0)))
+        lower = abs(float(get(tolerance, "Lower", 0.0))) * 10.0
     except (TypeError, ValueError):
         lower = 0.0
-    factor = 180.0 / math.pi if unit == "deg" else 10.0
-    return round(upper * factor, 6), round(lower * factor, 6)
+    return round(upper, 6), round(lower, 6)
 
 
 def text_tolerance_mm(value: Any) -> tuple[float, float]:
@@ -397,21 +361,14 @@ def all_part_parameters(part: Any, dimensions: Sequence[dict[str, Any]] | None =
                 value = float(p.Value)
             except Exception:
                 continue
-            if not math.isfinite(value):
+            if not math.isfinite(value) or re.search(r"deg|rad|°", expr, re.I):
                 continue
-            unit = "deg" if re.search(r"deg|rad|°", expr, re.I) else "mm"
             result.append({"param": p, "name": text(get(p, "Name", "Unnamed")),
-                           "expression": expr, "value_cm": value, "unit": unit})
+                           "expression": expr, "value_cm": value})
     if dimensions:
+        drawing_values = [float(d["value_mm"]) for d in dimensions]
         for record in result:
-            value_mm = param_mm(record)
-            drawing_values = [
-                float(d["value_mm"]) for d in dimensions
-                if d.get("unit", "mm") == record.get("unit", "mm")
-            ]
-            if not drawing_values:
-                record["priority_distance_mm"] = float("inf")
-                continue
+            value_mm = record["value_cm"] * 10.0
             distance = min(
                 abs(value_mm - drawing_value) for drawing_value in drawing_values
             )
@@ -421,13 +378,12 @@ def all_part_parameters(part: Any, dimensions: Sequence[dict[str, Any]] | None =
 
 
 def param_mm(record: dict[str, Any]) -> float:
-    value = float(record["param"].Value)
-    return value * (180.0 / math.pi if record.get("unit") == "deg" else 10.0)
+    # Inventor's database length unit is cm; Parameter.Value is therefore cm.
+    return float(record["param"].Value) * 10.0
 
 
 def set_param_mm(record: dict[str, Any], value_mm: float) -> None:
-    unit = "deg" if record.get("unit") == "deg" else "mm"
-    record["param"].Expression = f"{value_mm:.9f} {unit}"
+    record["param"].Expression = f"{value_mm:.9f} mm"
 
 
 def drawing_dimensions(drawing: Any) -> list[dict[str, Any]]:
@@ -445,18 +401,16 @@ def drawing_dimensions(drawing: Any) -> list[dict[str, Any]]:
             value = get(dim, "ModelValue", None)
             if value is None:
                 value = get(dim, "Value", None)
-            unit = "deg" if re.search(r"deg|rad|°", display, re.I) else "mm"
             try:
-                value_mm = float(value) * (180.0 / math.pi if unit == "deg" else 10.0)
+                value_mm = float(value) * 10.0
             except (TypeError, ValueError):
-                value_mm = parse_angle_deg(display) if unit == "deg" else parse_mm(display)
-            if value_mm is None:
+                value_mm = parse_mm(display)
+            if value_mm is None or re.search(r"deg|rad|°", display, re.I):
                 continue
             result.append({"source_index": len(result),
                            "sheet": text(get(sheet, "Name", "Sheet")),
                            "dim": dim, "value_mm": float(value_mm), "text": display,
-                           "value": float(value_mm), "unit": unit,
-                           "tolerance_mm": dimension_tolerance_mm(dim, unit),
+                           "tolerance_mm": dimension_tolerance_mm(dim),
                            "attached_initial": get(dim, "Attached", None)})
     return result
 
@@ -487,19 +441,9 @@ def normalize_dimension_text(value: Any) -> str:
 def match_changes(dimensions: Sequence[dict[str, Any]], changes: Sequence[Change], tol_mm: float) -> list[dict[str, Any]]:
     used: set[int] = set()
     matches = []
-    def change_key(change: Change) -> tuple[Any, ...]:
-        return (
-            change.unit,
-            round(change.old_mm, 9),
-            round(change.new_min_mm if change.new_min_mm is not None else change.new_mm, 9),
-            round(change.new_max_mm if change.new_max_mm is not None else change.new_mm, 9),
-        )
-
-    for change_index, change in enumerate(changes):
+    for change in changes:
         candidates = [i for i, d in enumerate(dimensions)
-            if i not in used
-            and d.get("unit", "mm") == change.unit
-            and abs(d["value_mm"] - change.old_mm) <= tol_mm]
+                      if i not in used and abs(d["value_mm"] - change.old_mm) <= tol_mm]
         if len(candidates) > 1 and change.old_text:
             requested = normalize_dimension_text(change.old_text)
             exact = [i for i in candidates
@@ -508,40 +452,20 @@ def match_changes(dimensions: Sequence[dict[str, Any]], changes: Sequence[Change
                 candidates = exact
         if len(candidates) > 1:
             requested_tolerance = text_tolerance_mm(change.old_text)
-            def dimension_tolerance(index: int) -> tuple[float, float]:
-                value = dimensions[index].get("tolerance_mm")
-                if not isinstance(value, (tuple, list)) or len(value) != 2:
-                    return (0.0, 0.0)
-                return (float(value[0]), float(value[1]))
-
             tolerance_matches = [
                 i for i in candidates
                 if (
                     (requested_tolerance == (0.0, 0.0)
-                     and dimension_tolerance(i) == (0.0, 0.0))
+                     and dimensions[i].get("tolerance_mm", (0.0, 0.0)) == (0.0, 0.0))
                     or (
                         requested_tolerance[0] == requested_tolerance[1]
-                        and max(dimension_tolerance(i)) == requested_tolerance[0]
+                        and max(dimensions[i].get("tolerance_mm", (0.0, 0.0))) == requested_tolerance[0]
                     )
                 )
             ]
             if tolerance_matches:
                 candidates = tolerance_matches
         if len(candidates) != 1:
-            identical_remaining = sum(
-                change_key(other) == change_key(change)
-                for other in changes[change_index:]
-            )
-            if len(candidates) > 1 and identical_remaining >= len(candidates):
-                chosen = candidates[0]
-                logging.warning(
-                    "Неоднозначность строки Excel %s разрешена произвольно: "
-                    "%s одинаковых строк имеют одинаковый номинал и диапазон",
-                    change.row, identical_remaining,
-                )
-                used.add(chosen)
-                matches.append({"dimension_index": chosen, "change": change})
-                continue
             details = ", ".join(dimensions[i].get("text", "") for i in candidates)
             if candidates:
                 logging.warning(
@@ -579,40 +503,10 @@ def rebuild(app: Any, part: Any, drawing: Any) -> None:
         pass
 
 
-def validate_model(part: Any) -> list[str]:
-    """Return model-health problems after an Inventor update."""
-    problems = []
-    document_status = get(part, "HealthStatus", None)
-    try:
-        if int(document_status) in BAD_HEALTH_STATUSES:
-            problems.append(f"document HealthStatus={int(document_status)}")
-    except (TypeError, ValueError):
-        pass
-
-    component_definition = get(part, "ComponentDefinition")
-    bodies = get(component_definition, "SurfaceBodies")
-    try:
-        if bodies is None or int(get(bodies, "Count", 0)) == 0:
-            problems.append("no SurfaceBodies")
-    except (TypeError, ValueError):
-        pass
-
-    features = get(component_definition, "Features")
-    for feature in iter_collection(features):
-        status = get(feature, "HealthStatus", None)
-        try:
-            if int(status) in BAD_HEALTH_STATUSES:
-                name = text(get(feature, "Name", type(feature).__name__))
-                problems.append(f"feature {name} HealthStatus={int(status)}")
-        except (TypeError, ValueError):
-            pass
-    return problems
-
-
 def reopen_clean_documents(app: Any, part: Any, drawing: Any,
                            output_part: Path, output_drawing: Path,
                            original_part: Path) -> tuple[Any, Any]:
-    """Discard unsaved COM state and reopen the last saved checkpoint."""
+    """Discard unsaved COM state and reopen the untouched copied files."""
     for doc in (drawing, part):
         try:
             # Inventor Close(True) discards unsaved changes.
@@ -633,33 +527,14 @@ def measure(dimensions: Sequence[dict[str, Any]]) -> np.ndarray:
         if value is None:
             value = get(d["dim"], "Value", None)
         try:
-            factor = 180.0 / math.pi if d.get("unit") == "deg" else 10.0
-            values.append(float(value) * factor)
+            values.append(float(value) * 10.0)
         except (TypeError, ValueError):
             values.append(parse_mm(dimension_display_text(d["dim"])) or np.nan)
     return np.asarray(values, dtype=float)
 
 
-def apply_drawing_tolerances(targets: Sequence[dict[str, Any]], final_values: Sequence[float]) -> int:
-    """Write measured min/max ranges as deviations around the final nominal."""
-    updated = 0
-    for target, nominal in zip(targets, final_values):
-        dim = target["dim"]
-        tolerance = get(dim, "Tolerance")
-        if tolerance is None:
-            continue
-        low = float(target.get("target_min_mm", target["target_mm"])) - float(nominal)
-        high = float(target.get("target_max_mm", target["target_mm"])) - float(nominal)
-        factor = math.pi / 180.0 if target.get("unit") == "deg" else 0.1
-        tolerance.SetToDeviation(high * factor, low * factor)
-        updated += 1
-    logging.info("Обновлено допусков в итоговом чертеже: %s", updated)
-    return updated
-
-
 def find_direct_pairs(jacobian: np.ndarray, current_values: np.ndarray,
                       parameters: Sequence[dict[str, Any]],
-                      target_units: Sequence[str] | None = None,
                       value_tolerance_mm: float = 0.02,
                       slope_tolerance: float = 0.20,
                       cross_influence_tolerance: float = 0.05) -> list[dict[str, Any]]:
@@ -667,8 +542,6 @@ def find_direct_pairs(jacobian: np.ndarray, current_values: np.ndarray,
     candidates = []
     for row, drawing_value in enumerate(current_values):
         for column, record in enumerate(parameters):
-            if target_units is not None and record.get("unit", "mm") != target_units[row]:
-                continue
             parameter_value = param_mm(record)
             diagonal = float(jacobian[row, column])
             off_diagonal = np.delete(np.abs(jacobian[:, column]), row)
@@ -711,22 +584,11 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
           output_part: Path | None = None, output_drawing: Path | None = None,
           original_part: Path | None = None,
           monitor_dimensions: Sequence[dict[str, Any]] | None = None,
-          solve_report: dict[str, Any] | None = None,
-          direct_anchor_weight: float = 10.0) -> tuple[np.ndarray, Any, Any, list[dict[str, Any]]]:
+          solve_report: dict[str, Any] | None = None) -> tuple[np.ndarray, Any, Any, list[dict[str, Any]]]:
     # measure() expects dimension records, not bare COM dimension objects.
     target_dims = targets
     dimension_records = list(monitor_dimensions or targets)
-
-    def save_checkpoint() -> None:
-        """Persist the last known-good Inventor state for safe rollbacks."""
-        if output_part is None or output_drawing is None:
-            return
-        try:
-            part.Save()
-            drawing.Save()
-            logging.info("Сохранена контрольная точка рабочего состояния")
-        except Exception:
-            logging.exception("Не удалось сохранить контрольную точку рабочего состояния")
+    direct_discovered_names: set[str] = set()
 
     def refresh_after_rollback() -> None:
         nonlocal part, drawing, parameters, dimension_records
@@ -758,38 +620,13 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
     if np.isnan(base).any():
         raise RuntimeError("Не удалось измерить все размеры чертежа")
     direct_parameter_by_row: dict[int, dict[str, Any]] = {}
-    direct_discovered_names: set[str] = set()
-    unstable_parameter_names: set[str] = set()
-    initial_parameter_expressions = {
-        record["name"]: text(get(record["param"], "Expression"))
-        for record in parameters
-    }
-    relevant_parameter_names: set[str] = set()
 
     def finish(values: np.ndarray):
-        # Restore parameters proven not to influence any target dimension.
-        current_records = all_part_parameters(part, dimension_records)
-        restored = []
-        for record in current_records:
-            name = record["name"]
-            if name in initial_parameter_expressions and (
-                name in unstable_parameter_names or name not in relevant_parameter_names
-            ):
-                try:
-                    record["param"].Expression = initial_parameter_expressions[name]
-                    restored.append(name)
-                except Exception:
-                    logging.exception("Не удалось восстановить неактивный параметр %s", name)
-        if restored:
-            rebuild(app, part, drawing)
-            values = measure(target_dims)
-            logging.info("Восстановлены исходные значения неактивных параметров: %s", ", ".join(restored))
         if solve_report is not None:
             solve_report["initial_values"] = base.copy()
             solve_report["target_values"] = target_values.copy()
             solve_report["final_values"] = values.copy()
             solve_report["direct_by_row"] = dict(direct_parameter_by_row)
-            solve_report["unstable_parameters"] = sorted(unstable_parameter_names)
         return values, part, drawing, parameters
 
     def all_targets_in_range(values: np.ndarray) -> bool:
@@ -799,15 +636,6 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
     def check_integrity(stage: str) -> bool:
         if output_part is None or output_drawing is None or original_part is None:
             return True
-        model_problems = validate_model(part)
-        if model_problems:
-            logging.error(
-                "Модель повреждена на этапе %s: %s",
-                stage, "; ".join(model_problems),
-            )
-            refresh_after_rollback()
-            logging.warning("Модель откатана и переоткрыта из последней контрольной точки")
-            return False
         broken = validate_drawing_dimensions(dimension_records)
         if broken:
             logging.error("Размеры отсоединились на этапе %s: %s", stage, "; ".join(broken))
@@ -821,19 +649,13 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
     for iteration in range(max_iter):
         current = measure(target_dims)
         residual = target_values - current
-        # Being inside a tolerance range is enough for the final pass, but we
-        # continue optimizing toward range midpoints while iterations remain.
-        if float(np.sqrt(np.mean(np.square(residual)))) <= tolerance_mm:
+        if all_targets_in_range(current):
             return finish(current)
 
         jacobian = np.zeros((len(targets), len(parameters)))
         parameter_count = len(parameters)
-        restart_after_rollback = False
         for j in range(parameter_count):
             record = parameters[j]
-            if record["name"] in unstable_parameter_names:
-                logging.info("Параметр %s пропущен: ранее стабильно повреждал модель", record["name"])
-                continue
             old_expression = text(get(record["param"], "Expression"))
             perturbation_valid = True
             try:
@@ -842,32 +664,10 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                 rebuild(app, part, drawing)
                 perturbation_valid = check_integrity(f"возмущение параметра {record['name']}")
                 if not perturbation_valid:
-                    unstable_parameter_names.add(record["name"])
-                    logging.warning(
-                        "Параметр %s отложен: его одиночное изменение повреждает модель "
-                        "или отсоединяет чертёж; повторные пробы отключены",
-                        record["name"],
-                    )
-                    restart_after_rollback = True
-                else:
-                    perturbed = measure(target_dims)
-                    if not np.isnan(perturbed).any():
-                        jacobian[:, j] = (perturbed - current) / eps_mm
-            except Exception as exc:
-                logging.error(
-                    "Ошибка построения при возмущении параметра %s: %s",
-                    record["name"], exc,
-                )
-                try:
-                    refresh_after_rollback()
-                except Exception:
-                    logging.exception("Не удалось откатить модель после ошибки построения")
-                unstable_parameter_names.add(record["name"])
-                logging.warning(
-                    "Параметр %s отложен после ошибки построения; повторные пробы отключены",
-                    record["name"],
-                )
-                restart_after_rollback = True
+                    continue
+                perturbed = measure(target_dims)
+                if not np.isnan(perturbed).any():
+                    jacobian[:, j] = (perturbed - current) / eps_mm
             finally:
                 try:
                     record["param"].Expression = old_expression
@@ -877,42 +677,8 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                     # COM object is invalid and has already been discarded.
                     pass
 
-            if restart_after_rollback:
-                # refresh_after_rollback replaces the COM objects and the
-                # parameter records. Do not continue iterating over stale
-                # records from the old document instance.
-                break
-
-        if restart_after_rollback:
-            # A parameter that broke the model must not remain changed in the
-            # saved checkpoint. Restore it before the next Jacobian pass.
-            for record in parameters:
-                name = record["name"]
-                if name not in unstable_parameter_names:
-                    continue
-                initial_expression = initial_parameter_expressions.get(name)
-                if initial_expression:
-                    try:
-                        record["param"].Expression = initial_expression
-                    except Exception:
-                        logging.exception("Не удалось вернуть нестабильный параметр %s", name)
-                relevant_parameter_names.discard(name)
-                direct_discovered_names.discard(name)
-                for row, direct in list(direct_parameter_by_row.items()):
-                    if direct.get("name") == name:
-                        direct_parameter_by_row.pop(row, None)
-            rebuild(app, part, drawing)
-            save_checkpoint()
-            current = measure(target_dims)
-            continue
-
-        for column, record in enumerate(parameters):
-            if float(np.max(np.abs(jacobian[:, column]))) >= 1e-8:
-                relevant_parameter_names.add(record["name"])
-
-        target_units = [target.get("unit", "mm") for target in targets]
         direct_pairs = [
-            pair for pair in find_direct_pairs(jacobian, current, parameters, target_units)
+            pair for pair in find_direct_pairs(jacobian, current, parameters)
             if parameters[pair["column"]]["name"] not in direct_discovered_names
         ]
         accepted_direct_names = set()
@@ -925,7 +691,6 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             if abs(step) < 1e-9:
                 accepted_direct_names.add(record["name"])
                 direct_discovered_names.add(record["name"])
-                relevant_parameter_names.add(record["name"])
                 direct_parameter_by_row[row] = {
                     "name": record["name"],
                     "model_start_mm": param_mm(record),
@@ -954,7 +719,6 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                 current = candidate
                 accepted_direct_names.add(record["name"])
                 direct_discovered_names.add(record["name"])
-                relevant_parameter_names.add(record["name"])
                 direct_parameter_by_row[row] = {
                     "name": record["name"],
                     "model_start_mm": param_mm(record) - float(step),
@@ -965,9 +729,6 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                     "J=%.6f, изменение остальных=%.6f мм",
                     record["name"], row, float(step), pair["diagonal"], other_impact,
                 )
-                # A later sensitivity probe may break an Inventor feature.
-                # Keep this accepted direct change in the rollback checkpoint.
-                save_checkpoint()
             else:
                 for item, expression in zip(parameters, expressions_before):
                     try:
@@ -986,49 +747,15 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                 "Принято прямых пар: %s; прямые параметры оставлены в остаточной задаче",
                 len(accepted_direct_names),
             )
-            if float(np.sqrt(np.mean(np.square(residual)))) <= tolerance_mm:
+            if all_targets_in_range(current):
                 return finish(current)
             continue
 
-        inactive_columns = [
-            column for column in range(jacobian.shape[1])
-            if float(np.max(np.abs(jacobian[:, column]))) < 1e-8
-        ]
-        if inactive_columns:
-            logging.info(
-                "Параметры без влияния на целевые размеры зафиксированы: %s",
-                ", ".join(parameters[column]["name"] for column in inactive_columns),
-            )
-        unstable_columns = [
-            column for column, record in enumerate(parameters)
-            if record["name"] in unstable_parameter_names
-        ]
-        augmented_matrix = jacobian
-        augmented_residual = residual
-        if direct_discovered_names:
-            anchor_rows = []
-            for column, record in enumerate(parameters):
-                if record["name"] in direct_discovered_names:
-                    row = np.zeros(len(parameters), dtype=float)
-                    row[column] = math.sqrt(direct_anchor_weight)
-                    anchor_rows.append(row)
-            if anchor_rows:
-                augmented_matrix = np.vstack([jacobian, np.asarray(anchor_rows)])
-                augmented_residual = np.hstack([residual, np.zeros(len(anchor_rows))])
-        delta, *_ = np.linalg.lstsq(augmented_matrix, augmented_residual, rcond=None)
-        if inactive_columns:
-            delta[inactive_columns] = 0.0
-        if unstable_columns:
-            delta[unstable_columns] = 0.0
+        delta, *_ = np.linalg.lstsq(jacobian, residual, rcond=None)
         if not len(parameters):
-            logging.warning("Не осталось параметров для остаточного решения")
-            return finish(current)
+            raise RuntimeError("Не осталось параметров для остаточного решения")
         if not np.isfinite(delta).all() or np.max(np.abs(delta)) < 1e-9:
-            logging.warning(
-                "Матрица чувствительности не даёт ненулевого решения; "
-                "состояние модели сохраняется, дальнейшие изменения не применяются"
-            )
-            return finish(current)
+            raise RuntimeError("Матрица чувствительности не дает ненулевого решения")
         old_error = float(np.max(np.abs(residual)))
         old_metric = float(np.sqrt(np.mean(np.square(residual))))
         base_expressions = [text(get(record["param"], "Expression")) for record in parameters]
@@ -1078,7 +805,6 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             "Итерация %s принята с alpha=%.5g: RMS %.6f -> %.6f мм; max=%.6f мм",
             iteration + 1, accepted_alpha, old_metric, new_metric, new_error,
         )
-        save_checkpoint()
         for record in parameters:
             record.pop("iteration_expression", None)
     return finish(measure(target_dims))
