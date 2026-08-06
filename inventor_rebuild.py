@@ -768,7 +768,11 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
         restored = []
         for record in parameters:
             name = record["name"]
-            if name in fixed_parameter_names and name in initial_parameter_expressions:
+            if (
+                name in fixed_parameter_names
+                and name not in direct_discovered_names
+                and name in initial_parameter_expressions
+            ):
                 try:
                     record["param"].Expression = initial_parameter_expressions[name]
                     restored.append(name)
@@ -783,7 +787,9 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             solve_report["target_values"] = target_values.copy()
             solve_report["final_values"] = values.copy()
             solve_report["direct_by_row"] = dict(direct_parameter_by_row)
-            solve_report["fixed_parameters"] = sorted(fixed_parameter_names)
+            solve_report["fixed_parameters"] = sorted(
+                fixed_parameter_names - direct_discovered_names
+            )
         return values, part, drawing, parameters
 
     def all_targets_in_range(values: np.ndarray) -> bool:
@@ -851,6 +857,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             if abs(step) < 1e-9:
                 accepted_direct_names.add(record["name"])
                 direct_discovered_names.add(record["name"])
+                fixed_parameter_names.discard(record["name"])
                 direct_parameter_by_row[row] = {
                     "name": record["name"],
                     "model_start_mm": param_mm(record),
@@ -879,6 +886,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                 current = candidate
                 accepted_direct_names.add(record["name"])
                 direct_discovered_names.add(record["name"])
+                fixed_parameter_names.discard(record["name"])
                 direct_parameter_by_row[row] = {
                     "name": record["name"],
                     "model_start_mm": param_mm(record) - float(step),
@@ -914,7 +922,10 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
 
         inactive_columns = [
             column for column in range(jacobian.shape[1])
-            if float(np.max(np.abs(jacobian[:, column]))) < 1e-8
+            if (
+                parameters[column]["name"] not in direct_discovered_names
+                and float(np.max(np.abs(jacobian[:, column]))) < 1e-8
+            )
         ]
         newly_fixed = []
         for column in inactive_columns:
