@@ -287,6 +287,46 @@ def dimension_tolerance_mm(dim: Any) -> tuple[float, float]:
     return round(upper, 6), round(lower, 6)
 
 
+def apply_final_drawing_tolerances(
+    drawing: Any,
+    targets: Sequence[dict[str, Any]],
+    final_values: Sequence[float],
+) -> int:
+    """Clear all drawing tolerances and apply only the Excel target ranges."""
+    all_dimensions = drawing_dimensions(drawing)
+    cleared = 0
+    for record in all_dimensions:
+        tolerance = get(record["dim"], "Tolerance")
+        if tolerance is None:
+            continue
+        try:
+            tolerance.SetToDefault()
+            cleared += 1
+        except Exception:
+            logging.exception("Не удалось сбросить допуск размера %s", record.get("text", ""))
+
+    applied = 0
+    for target, nominal in zip(targets, final_values):
+        low = float(target.get("target_min_mm", target["target_mm"]))
+        high = float(target.get("target_max_mm", target["target_mm"]))
+        if abs(high - low) < 1e-12:
+            continue
+        tolerance = get(target["dim"], "Tolerance")
+        if tolerance is None:
+            continue
+        # Inventor's internal length unit is centimetres; deviations are
+        # measured from the current final nominal value.
+        upper_cm = (high - float(nominal)) / 10.0
+        lower_cm = (low - float(nominal)) / 10.0
+        tolerance.SetToDeviation(upper_cm, lower_cm)
+        applied += 1
+    logging.info(
+        "Допуски итогового чертежа: сброшено=%s, нанесено по таблице=%s",
+        cleared, applied,
+    )
+    return applied
+
+
 def text_tolerance_mm(value: Any) -> tuple[float, float]:
     """Extract a simple ± tolerance from an Excel nominal cell."""
     s = text(value).replace(",", ".")
