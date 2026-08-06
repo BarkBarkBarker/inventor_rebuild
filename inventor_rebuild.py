@@ -712,6 +712,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             solve_report["target_values"] = target_values.copy()
             solve_report["final_values"] = values.copy()
             solve_report["direct_by_row"] = dict(direct_parameter_by_row)
+            solve_report["fixed_parameters"] = sorted(fixed_parameter_names)
         return values, part, drawing, parameters
 
     def all_targets_in_range(values: np.ndarray) -> bool:
@@ -864,13 +865,21 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             residual = target_values - current
             jacobian[:, inactive_columns] = 0.0
 
-        delta, *_ = np.linalg.lstsq(jacobian, residual, rcond=None)
         if not len(parameters):
             raise RuntimeError("Не осталось параметров для остаточного решения")
+        active_columns = [
+            column for column in range(len(parameters))
+            if column not in inactive_columns
+        ]
+        if not active_columns:
+            logging.warning("Все параметры модели не влияют на целевые размеры")
+            return finish(current)
+        reduced_jacobian = jacobian[:, active_columns]
+        reduced_delta, *_ = np.linalg.lstsq(reduced_jacobian, residual, rcond=None)
+        delta = np.zeros(len(parameters), dtype=float)
+        delta[active_columns] = reduced_delta
         if not np.isfinite(delta).all() or np.max(np.abs(delta)) < 1e-9:
             raise RuntimeError("Матрица чувствительности не дает ненулевого решения")
-        if inactive_columns:
-            delta[inactive_columns] = 0.0
         old_error = float(np.max(np.abs(residual)))
         old_metric = float(np.sqrt(np.mean(np.square(residual))))
         base_expressions = [text(get(record["param"], "Expression")) for record in parameters]
