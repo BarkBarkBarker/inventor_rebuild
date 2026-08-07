@@ -666,6 +666,125 @@ def measure(dimensions: Sequence[dict[str, Any]]) -> np.ndarray:
     return np.asarray(values, dtype=float)
 
 
+def solve_score(
+    values: np.ndarray,
+    target_values: np.ndarray,
+    target_min_values: np.ndarray,
+    target_max_values: np.ndarray,
+    tolerance_mm: float,
+) -> tuple[int, float, float]:
+    """Lexicographic objective: in-range count, then weighted RMS, then violations.
+
+    Narrow target ranges receive higher weight so the solver may sacrifice
+    accuracy on wide-range dimensions to satisfy tight ones.
+    """
+    in_range = 0
+    weighted_sq = 0.0
+    total_weight = 0.0
+    max_violation = 0.0
+    for value, center, low, high in zip(
+        values, target_values, target_min_values, target_max_values,
+    ):
+        width = max(float(high - low), tolerance_mm)
+        weight = 1.0 / width
+        if float(low) - tolerance_mm <= float(value) <= float(high) + tolerance_mm:
+            in_range += 1
+        else:
+            max_violation = max(
+                max_violation,
+                max(float(low) - float(value), float(value) - float(high), 0.0),
+            )
+        weighted_sq += weight * (float(value) - float(center)) ** 2
+        total_weight += weight
+    weighted_rms = math.sqrt(weighted_sq / total_weight) if total_weight else 0.0
+    return in_range, weighted_rms, max_violation
+
+
+def score_is_better(
+    candidate: tuple[int, float, float],
+    baseline: tuple[int, float, float],
+) -> bool:
+    """Higher in-range count wins; then lower weighted RMS; then lower violation."""
+    if candidate[0] != baseline[0]:
+        return candidate[0] > baseline[0]
+    if not math.isclose(candidate[1], baseline[1], rel_tol=0.0, abs_tol=1e-9):
+        return candidate[1] < baseline[1]
+    return candidate[2] < baseline[2]
+
+
+def row_priority_order(
+    values: np.ndarray,
+    target_min_values: np.ndarray,
+    target_max_values: np.ndarray,
+    tolerance_mm: float,
+) -> list[int]:
+    """Out-of-range rows first; within each group narrow ranges before wide ones."""
+    priorities: list[tuple[int, float, int]] = []
+    for index, (value, low, high) in enumerate(
+        zip(values, target_min_values, target_max_values)
+    ):
+        in_range = float(low) - tolerance_mm <= float(value) <= float(high) + tolerance_mm
+        width = max(float(high - low), tolerance_mm)
+        priorities.append((0 if in_range else 1, width, index))
+    priorities.sort(key=lambda item: (-item[0], item[1], item[2]))
+    return [index for _, _, index in priorities]
+
+
+def build_local_blocks(
+    jacobian: np.ndarray,
+    active_columns: Sequence[int],
+    row_order: Sequence[int],
+    max_rows: int = 3,
+    max_cols: int = 4,
+    influence_threshold: float = 1e-6,
+) -> list[dict[str, list[int]]]:
+    """Build small row-centric subsystems from dominant Jacobian entries."""
+    if not active_columns or not row_order:
+        return []
+
+    blocks: list[dict[str, list[int]]] = []
+    used_rows: set[int] = set()
+
+    for seed_row in row_order:
+        if seed_row in used_rows:
+            continue
+        ranked_cols = sorted(
+            active_columns,
+            key=lambda col: abs(float(jacobian[seed_row, col])),
+            reverse=True,
+        )
+        seed_cols = [
+            col for col in ranked_cols[:max_cols]
+            if abs(float(jacobian[seed_row, col])) >= influence_threshold
+        ]
+        if not seed_cols:
+            continue
+
+        block_rows = {seed_row}
+        for col in seed_cols:
+            for row in range(jacobian.shape[0]):
+                if abs(float(jacobian[row, col])) >= influence_threshold:
+                    block_rows.add(row)
+        block_rows_list = sorted(block_rows)[:max_rows]
+
+        block_cols = [
+            col for col in active_columns
+            if max(abs(float(jacobian[row, col])) for row in block_rows_list) >= influence_threshold
+        ]
+        block_cols = sorted(
+            block_cols,
+            key=lambda col: max(abs(float(jacobian[row, col])) for row in block_rows_list),
+            reverse=True,
+        )[:max_cols]
+        if not block_rows_list or not block_cols:
+            continue
+
+        blocks.append({"rows": block_rows_list, "cols": block_cols})
+        used_rows.update(block_rows_list)
+
+    return blocks
+
+
 def find_direct_pairs(jacobian: np.ndarray, current_values: np.ndarray,
                       parameters: Sequence[dict[str, Any]],
                       target_units: Sequence[str] | None = None,
@@ -720,16 +839,48 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
           output_part: Path | None = None, output_drawing: Path | None = None,
           original_part: Path | None = None,
           monitor_dimensions: Sequence[dict[str, Any]] | None = None,
-          solve_report: dict[str, Any] | None = None) -> tuple[np.ndarray, Any, Any, list[dict[str, Any]]]:
+          solve_report: dict[str, Any] | None = None,
+          max_integrity_failures: int = 2) -> tuple[np.ndarray, Any, Any, list[dict[str, Any]]]:
     # measure() expects dimension records, not bare COM dimension objects.
     target_dims = targets
     dimension_records = list(monitor_dimensions or targets)
     direct_discovered_names: set[str] = set()
     fixed_parameter_names: set[str] = set()
+    banned_parameter_names: set[str] = set()
+    integrity_failure_counts: dict[str, int] = {}
     initial_parameter_expressions = {
         record["name"]: text(get(record["param"], "Expression"))
         for record in parameters
     }
+
+    def is_variation_allowed(name: str) -> bool:
+        return name not in fixed_parameter_names and name not in banned_parameter_names
+
+    def ban_parameter(name: str, reason: str) -> None:
+        if name in banned_parameter_names:
+            return
+        banned_parameter_names.add(name)
+        fixed_parameter_names.add(name)
+        expression = initial_parameter_expressions.get(name)
+        if expression:
+            for record in parameters:
+                if record["name"] == name:
+                    try:
+                        record["param"].Expression = expression
+                    except Exception:
+                        logging.exception("Не удалось восстановить нестабильный параметр %s", name)
+                    break
+        logging.warning(
+            "Параметр %s исключён из варьирования: %s",
+            name, reason,
+        )
+
+    def record_integrity_failure(name: str | None, reason: str) -> None:
+        if not name:
+            return
+        integrity_failure_counts[name] = integrity_failure_counts.get(name, 0) + 1
+        if integrity_failure_counts[name] >= max_integrity_failures:
+            ban_parameter(name, reason)
 
     def save_checkpoint() -> None:
         """Save the last accepted state so a later rollback cannot lose progress."""
@@ -777,6 +928,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
         dimension_records = refreshed_dimensions
         parameters = all_part_parameters(part, dimension_records)
         rebuild(app, part, drawing)
+
     target_values = np.asarray([x["target_mm"] for x in targets], dtype=float)
     target_min_values = np.asarray([
         x.get("target_min_mm", x["target_mm"]) for x in targets
@@ -788,6 +940,11 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
     if np.isnan(base).any():
         raise RuntimeError("Не удалось измерить все размеры чертежа")
     direct_parameter_by_row: dict[int, dict[str, Any]] = {}
+
+    def current_score(values: np.ndarray) -> tuple[int, float, float]:
+        return solve_score(
+            values, target_values, target_min_values, target_max_values, tolerance_mm,
+        )
 
     def finish(values: np.ndarray):
         # Fixed parameters are never part of the solution and are restored
@@ -815,20 +972,25 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             solve_report["final_values"] = values.copy()
             solve_report["direct_by_row"] = dict(direct_parameter_by_row)
             solve_report["fixed_parameters"] = sorted(
-                fixed_parameter_names - direct_discovered_names
+                fixed_parameter_names - direct_discovered_names - banned_parameter_names
             )
+            solve_report["banned_parameters"] = sorted(banned_parameter_names)
         return values, part, drawing, parameters
 
     def all_targets_in_range(values: np.ndarray) -> bool:
         return bool(np.all(values >= target_min_values - tolerance_mm)
                     and np.all(values <= target_max_values + tolerance_mm))
 
-    def check_integrity(stage: str) -> bool:
+    def check_integrity(stage: str, suspect_param: str | None = None) -> bool:
         if output_part is None or output_drawing is None or original_part is None:
             return True
         broken = validate_drawing_dimensions(dimension_records)
         if broken:
             logging.error("Размеры отсоединились на этапе %s: %s", stage, "; ".join(broken))
+            record_integrity_failure(
+                suspect_param,
+                f"модель ломается при изменении ({stage})",
+            )
             refresh_after_rollback()
             logging.warning(
                 "Состояние откатано; расчёт матрицы продолжается со следующего параметра"
@@ -836,9 +998,114 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             return False
         return True
 
+    def restore_expressions(expressions: Sequence[str]) -> None:
+        for record, expression in zip(parameters, expressions):
+            if is_variation_allowed(record["name"]):
+                try:
+                    record["param"].Expression = expression
+                except Exception:
+                    pass
+
+    def identify_integrity_culprits(
+        delta: np.ndarray,
+        alpha: float,
+        base_expressions: Sequence[str],
+        stage: str,
+    ) -> list[str]:
+        """When a multi-parameter step breaks the model, find unstable parameters."""
+        culprits: list[str] = []
+        significant = [
+            (index, record, float(delta[index]))
+            for index, record in enumerate(parameters)
+            if is_variation_allowed(record["name"]) and abs(float(delta[index])) >= 1e-9
+        ]
+        significant.sort(key=lambda item: abs(item[2]), reverse=True)
+        for index, record, step in significant:
+            restore_expressions(base_expressions)
+            rebuild(app, part, drawing)
+            set_param_mm(
+                record,
+                param_mm(record) + float(np.clip(alpha * step, -max_step_mm, max_step_mm)),
+            )
+            rebuild(app, part, drawing)
+            broken = validate_drawing_dimensions(dimension_records)
+            if broken:
+                record_integrity_failure(
+                    record["name"],
+                    f"модель ломается при одиночном шаге ({stage})",
+                )
+                refresh_after_rollback()
+                culprits.append(record["name"])
+            else:
+                restore_expressions(base_expressions)
+                rebuild(app, part, drawing)
+        return culprits
+
+    def try_apply_delta(
+        delta: np.ndarray,
+        baseline_values: np.ndarray,
+        stage: str,
+        active_indices: Sequence[int] | None = None,
+    ) -> tuple[bool, np.ndarray | None, float | None, tuple[int, float, float] | None]:
+        """Apply a candidate parameter step and accept it by lexicographic score."""
+        if active_indices is None:
+            active_indices = [
+                index for index, record in enumerate(parameters)
+                if is_variation_allowed(record["name"]) and abs(float(delta[index])) >= 1e-9
+            ]
+        if not active_indices:
+            return False, None, None, None
+
+        baseline_score = current_score(baseline_values)
+        base_expressions = [text(get(record["param"], "Expression")) for record in parameters]
+        best_candidate: np.ndarray | None = None
+        best_alpha: float | None = None
+        best_score: tuple[int, float, float] | None = None
+
+        for alpha in (1.0, 0.5, 0.25, 0.125, 0.0625, 0.03125):
+            restore_expressions(base_expressions)
+            rebuild(app, part, drawing)
+            for index in active_indices:
+                record = parameters[index]
+                set_param_mm(
+                    record,
+                    param_mm(record) + float(np.clip(alpha * delta[index], -max_step_mm, max_step_mm)),
+                )
+            rebuild(app, part, drawing)
+            if not check_integrity(f"{stage}, alpha={alpha:g}"):
+                identify_integrity_culprits(delta, alpha, base_expressions, stage)
+                continue
+
+            candidate = measure(target_dims)
+            if np.isnan(candidate).any():
+                continue
+            candidate_score = current_score(candidate)
+            if score_is_better(candidate_score, baseline_score):
+                if best_score is None or score_is_better(candidate_score, best_score):
+                    best_candidate = candidate
+                    best_alpha = alpha
+                    best_score = candidate_score
+
+        if best_candidate is None:
+            restore_expressions(base_expressions)
+            rebuild(app, part, drawing)
+            return False, None, None, None
+
+        restore_expressions(base_expressions)
+        rebuild(app, part, drawing)
+        for index in active_indices:
+            record = parameters[index]
+            set_param_mm(
+                record,
+                param_mm(record) + float(np.clip(best_alpha * delta[index], -max_step_mm, max_step_mm)),
+            )
+        rebuild(app, part, drawing)
+        return True, measure(target_dims), best_alpha, best_score
+
     for iteration in range(max_iter):
         current = measure(target_dims)
         residual = target_values - current
+        iteration_start_score = current_score(current)
         if all_targets_in_range(current):
             return finish(current)
 
@@ -846,33 +1113,42 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
         parameter_count = len(parameters)
         for j in range(parameter_count):
             record = parameters[j]
-            if record["name"] in fixed_parameter_names:
+            name = record["name"]
+            if not is_variation_allowed(name):
                 continue
             old_expression = text(get(record["param"], "Expression"))
-            perturbation_valid = True
-            try:
-                record["iteration_expression"] = old_expression
-                set_param_mm(record, param_mm(record) + eps_mm)
-                rebuild(app, part, drawing)
-                perturbation_valid = check_integrity(f"возмущение параметра {record['name']}")
-                if not perturbation_valid:
-                    continue
-                perturbed = measure(target_dims)
-                if not np.isnan(perturbed).any():
-                    jacobian[:, j] = (perturbed - current) / eps_mm
-            finally:
+            column_valid = False
+            for attempt, perturbation in enumerate((eps_mm, eps_mm * 0.5, eps_mm * 0.25)):
                 try:
-                    record["param"].Expression = old_expression
+                    record["iteration_expression"] = old_expression
+                    set_param_mm(record, param_mm(record) + perturbation)
                     rebuild(app, part, drawing)
-                except Exception:
-                    # If integrity checking reopened the documents, the old
-                    # COM object is invalid and has already been discarded.
-                    pass
+                    if not check_integrity(
+                        f"возмущение параметра {name}, eps={perturbation:g}",
+                        suspect_param=name,
+                    ):
+                        if attempt == 2:
+                            ban_parameter(name, "не удалось построить чувствительность даже с малым шагом")
+                        continue
+                    perturbed = measure(target_dims)
+                    if not np.isnan(perturbed).any():
+                        jacobian[:, j] = (perturbed - current) / perturbation
+                        column_valid = True
+                        break
+                finally:
+                    try:
+                        record["param"].Expression = old_expression
+                        rebuild(app, part, drawing)
+                    except Exception:
+                        pass
+            if not column_valid:
+                logging.info("Столбец Якоби для %s пропущен из-за нестабильности модели", name)
 
         target_units = [target.get("unit", "mm") for target in targets]
         direct_pairs = [
             pair for pair in find_direct_pairs(jacobian, current, parameters, target_units)
             if parameters[pair["column"]]["name"] not in direct_discovered_names
+            and is_variation_allowed(parameters[pair["column"]]["name"])
         ]
         accepted_direct_names = set()
         for pair in direct_pairs:
@@ -894,22 +1170,40 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
 
             expressions_before = [text(get(item["param"], "Expression")) for item in parameters]
             current_before = current.copy()
-            set_param_mm(record, param_mm(record) + float(step))
-            rebuild(app, part, drawing)
-            direct_valid = check_integrity(
-                f"прямая пара {record['name']}, итерация {iteration + 1}"
-            )
-            if direct_valid:
-                candidate = measure(target_dims)
-                other_rows = np.delete(candidate - current_before, row)
-                target_improved = abs(target_values[row] - candidate[row]) < abs(target_values[row] - current_before[row])
-                other_impact = float(np.max(np.abs(other_rows))) if len(other_rows) else 0.0
-            else:
-                candidate = current_before
-                target_improved = False
-                other_impact = float("inf")
+            direct_applied = False
+            for step_scale in (1.0, 0.5, 0.25):
+                for item, expression in zip(parameters, expressions_before):
+                    try:
+                        item["param"].Expression = expression
+                    except Exception:
+                        pass
+                rebuild(app, part, drawing)
+                set_param_mm(record, param_mm(record) + float(step * step_scale))
+                rebuild(app, part, drawing)
+                if check_integrity(
+                    f"прямая пара {record['name']}, итерация {iteration + 1}, scale={step_scale:g}",
+                    suspect_param=record["name"],
+                ):
+                    direct_applied = True
+                    break
+            if not direct_applied:
+                for item, expression in zip(parameters, expressions_before):
+                    try:
+                        item["param"].Expression = expression
+                    except Exception:
+                        pass
+                rebuild(app, part, drawing)
+                logging.info("Прямая пара отклонена: %s, модель нестабильна", record["name"])
+                continue
 
-            if direct_valid and target_improved:
+            candidate = measure(target_dims)
+            candidate_score = current_score(candidate)
+            baseline_score = current_score(current_before)
+            other_rows = np.delete(candidate - current_before, row)
+            target_improved = score_is_better(candidate_score, baseline_score)
+            other_impact = float(np.max(np.abs(other_rows))) if len(other_rows) else 0.0
+
+            if target_improved:
                 current = candidate
                 accepted_direct_names.add(record["name"])
                 direct_discovered_names.add(record["name"])
@@ -921,8 +1215,9 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                 }
                 logging.info(
                     "Прямая пара принята: %s -> размер строки %s, шаг %.6f мм, "
-                    "J=%.6f, изменение остальных=%.6f мм",
+                    "J=%.6f, изменение остальных=%.6f мм, in-range=%s/%s",
                     record["name"], row, float(step), pair["diagonal"], other_impact,
+                    candidate_score[0], len(targets),
                 )
             else:
                 for item, expression in zip(parameters, expressions_before):
@@ -950,7 +1245,8 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
         inactive_columns = [
             column for column in range(jacobian.shape[1])
             if (
-                parameters[column]["name"] not in direct_discovered_names
+                is_variation_allowed(parameters[column]["name"])
+                and parameters[column]["name"] not in direct_discovered_names
                 and float(np.max(np.abs(jacobian[:, column]))) < 1e-8
             )
         ]
@@ -979,68 +1275,111 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             raise RuntimeError("Не осталось параметров для остаточного решения")
         active_columns = [
             column for column in range(len(parameters))
-            if column not in inactive_columns
+            if column not in inactive_columns and is_variation_allowed(parameters[column]["name"])
         ]
         if not active_columns:
             logging.warning("Все параметры модели не влияют на целевые размеры")
             return finish(current)
-        reduced_jacobian = jacobian[:, active_columns]
-        reduced_delta, *_ = np.linalg.lstsq(reduced_jacobian, residual, rcond=None)
-        delta = np.zeros(len(parameters), dtype=float)
-        delta[active_columns] = reduced_delta
-        if not np.isfinite(delta).all() or np.max(np.abs(delta)) < 1e-9:
-            raise RuntimeError("Матрица чувствительности не дает ненулевого решения")
-        old_error = float(np.max(np.abs(residual)))
-        old_metric = float(np.sqrt(np.mean(np.square(residual))))
-        base_expressions = [text(get(record["param"], "Expression")) for record in parameters]
+
+        baseline_values = current.copy()
+        baseline_score = current_score(baseline_values)
         accepted = False
         accepted_alpha = None
-        new_error = old_error
+        candidate: np.ndarray | None = None
+        new_score: tuple[int, float, float] | None = None
 
-        # Backtracking line search: do not stop the whole solve because the
-        # full linearized step is too large or breaks drawing references.
-        for alpha in (1.0, 0.5, 0.25, 0.125, 0.0625, 0.03125):
-            for record, expression in zip(parameters, base_expressions):
-                record["param"].Expression = expression
-            rebuild(app, part, drawing)
+        row_order = row_priority_order(
+            current, target_min_values, target_max_values, tolerance_mm,
+        )
+        local_blocks = build_local_blocks(jacobian, active_columns, row_order)
+        if local_blocks:
+            logging.info(
+                "Локальные блоки: %s",
+                "; ".join(
+                    f"rows={block['rows']} cols={[parameters[c]['name'] for c in block['cols']]}"
+                    for block in local_blocks
+                ),
+            )
 
-            for record, step in zip(parameters, delta):
-                set_param_mm(
-                    record,
-                    param_mm(record) + float(np.clip(alpha * step, -max_step_mm, max_step_mm)),
-                )
-            rebuild(app, part, drawing)
-            if not check_integrity(f"итерация {iteration + 1}, alpha={alpha:g}"):
+        for block_index, block in enumerate(local_blocks, start=1):
+            rows = block["rows"]
+            cols = block["cols"]
+            sub_jacobian = jacobian[np.ix_(rows, cols)]
+            if np.max(np.abs(sub_jacobian)) < 1e-12:
                 continue
-
-            candidate = measure(target_dims)
-            if np.isnan(candidate).any():
+            sub_delta, *_ = np.linalg.lstsq(sub_jacobian, residual[rows], rcond=None)
+            if not np.isfinite(sub_delta).any() or np.max(np.abs(sub_delta)) < 1e-9:
                 continue
-            candidate_residual = target_values - candidate
-            new_error = float(np.max(np.abs(candidate_residual)))
-            new_metric = float(np.sqrt(np.mean(np.square(candidate_residual))))
-            if new_metric < old_metric:
+            delta = np.zeros(len(parameters), dtype=float)
+            for local_col, global_col in enumerate(cols):
+                delta[global_col] = float(sub_delta[local_col])
+            block_accepted, block_candidate, block_alpha, block_score = try_apply_delta(
+                delta,
+                baseline_values,
+                stage=f"локальный блок {block_index}, итерация {iteration + 1}",
+                active_indices=cols,
+            )
+            if block_accepted and block_candidate is not None and block_score is not None:
+                previous_score = baseline_score
                 accepted = True
-                accepted_alpha = alpha
-                break
+                candidate = block_candidate
+                accepted_alpha = block_alpha
+                new_score = block_score
+                baseline_values = block_candidate.copy()
+                baseline_score = block_score
+                current = block_candidate
+                residual = target_values - current
+                logging.info(
+                    "Локальный блок %s принят с alpha=%.5g: in-range %s->%s, "
+                    "weighted RMS %.6f -> %.6f",
+                    block_index,
+                    block_alpha,
+                    previous_score[0], new_score[0],
+                    previous_score[1], new_score[1],
+                )
+                if all_targets_in_range(current):
+                    save_checkpoint()
+                    log_iteration_table(iteration + 1, current)
+                    return finish(current)
 
         if not accepted:
-            for record, expression in zip(parameters, base_expressions):
-                record["param"].Expression = expression
-            rebuild(app, part, drawing)
+            reduced_jacobian = jacobian[:, active_columns]
+            reduced_delta, *_ = np.linalg.lstsq(reduced_jacobian, residual, rcond=None)
+            delta = np.zeros(len(parameters), dtype=float)
+            delta[active_columns] = reduced_delta
+            if np.isfinite(delta).all() and np.max(np.abs(delta)) >= 1e-9:
+                global_accepted, global_candidate, global_alpha, global_score = try_apply_delta(
+                    delta,
+                    baseline_values,
+                    stage=f"глобальная итерация {iteration + 1}",
+                )
+                if global_accepted and global_candidate is not None and global_score is not None:
+                    accepted = True
+                    candidate = global_candidate
+                    accepted_alpha = global_alpha
+                    new_score = global_score
+                    current = global_candidate
+
+        if not accepted:
             logging.warning(
-                "Итерация %s не улучшила RMS-метрику ни при одном размере шага; "
+                "Итерация %s не улучшила метрику ни одним локальным или глобальным шагом; "
                 "состояние откатано, решение продолжается",
                 iteration + 1,
             )
             continue
 
         logging.info(
-            "Итерация %s принята с alpha=%.5g: RMS %.6f -> %.6f мм; max=%.6f мм",
-            iteration + 1, accepted_alpha, old_metric, new_metric, new_error,
+            "Итерация %s принята с alpha=%.5g: in-range=%s/%s, weighted RMS %.6f -> %.6f",
+            iteration + 1,
+            accepted_alpha,
+            new_score[0] if new_score else iteration_start_score[0],
+            len(targets),
+            iteration_start_score[1],
+            new_score[1] if new_score else iteration_start_score[1],
         )
         save_checkpoint()
-        log_iteration_table(iteration + 1, candidate)
+        if candidate is not None:
+            log_iteration_table(iteration + 1, candidate)
         for record in parameters:
             record.pop("iteration_expression", None)
     return finish(measure(target_dims))
