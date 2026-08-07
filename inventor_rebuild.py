@@ -93,6 +93,9 @@ def parse_mm(value: Any, average_range: bool = False) -> float | None:
 
 def parse_angle_deg(value: Any) -> float | None:
     s = text(value).replace(",", ".")
+    # Debug: print what we receive for angle parsing
+    if value is not None and str(value).strip():
+        print(f"DEBUG parse_angle_deg: received value={repr(value)}, text={repr(s)}")
     if not s or not re.search(r"(?:°|deg|рад|rad)", s, re.I):
         return None
     match = re.search(r"[-+]?(?:\d+(?:\.\d+)?|\.\d+)", s)
@@ -343,7 +346,12 @@ def apply_final_drawing_tolerances(
         if tolerance is None:
             continue
         # Inventor stores lengths in centimetres and angles in radians.
-        factor = math.pi / 180.0 if target.get("unit") == "deg" else 0.1
+        # For angular dimensions: target values are in degrees, convert to radians (* pi/180)
+        # For linear dimensions: target values are in mm, convert to cm (/ 10.0 = * 0.1)
+        if target.get("unit") == "deg":
+            factor = math.pi / 180.0  # degrees -> radians for Inventor
+        else:
+            factor = 0.1  # mm -> cm for Inventor
         upper_internal = (high - float(nominal)) * factor
         lower_internal = (low - float(nominal)) * factor
         tolerance.SetToDeviation(upper_internal, lower_internal)
@@ -472,8 +480,12 @@ def all_part_parameters(part: Any, dimensions: Sequence[dict[str, Any]] | None =
         )
     if dimensions:
         for record in result:
-            factor = 180.0 / math.pi if record.get("unit") == "deg" else 10.0
-            value_mm = record["value_cm"] * factor
+            # For angular parameters, value_cm is already in degrees (1:1 with drawing)
+            # For linear parameters, value_cm needs to be converted to mm (* 10.0)
+            if record.get("unit") == "deg":
+                value_mm = record["value_cm"]  # Already in degrees, use as-is
+            else:
+                value_mm = record["value_cm"] * 10.0  # Convert cm to mm
             drawing_values = [
                 float(d["value_mm"]) for d in dimensions
                 if d.get("unit", "mm") == record.get("unit", "mm")
@@ -490,13 +502,34 @@ def all_part_parameters(part: Any, dimensions: Sequence[dict[str, Any]] | None =
 
 
 def param_mm(record: dict[str, Any]) -> float:
-    factor = 180.0 / math.pi if record.get("unit") == "deg" else 10.0
-    return float(record["param"].Value) * factor
+    """Return parameter value in mm-equivalent units for comparison with drawing dimensions.
+    
+    For linear parameters: Value is in cm, convert to mm (* 10.0)
+    For angular parameters: Value is already in degrees, return as-is (1:1 scale for comparison)
+    """
+    if record.get("unit") == "deg":
+        # Angular parameters are stored in degrees in Inventor
+        # Return degrees directly for 1:1 comparison with angular drawing dimensions
+        return float(record["param"].Value)
+    else:
+        # Linear parameters are stored in cm in Inventor
+        # Convert to mm for comparison with linear drawing dimensions
+        return float(record["param"].Value) * 10.0
 
 
 def set_param_mm(record: dict[str, Any], value_mm: float) -> None:
-    unit = "deg" if record.get("unit") == "deg" else "mm"
-    record["param"].Expression = f"{value_mm:.9f} {unit}"
+    """Set parameter value from mm-equivalent units.
+    
+    For linear parameters: value_mm is converted to cm for Inventor
+    For angular parameters: value_mm is actually degrees, set directly
+    """
+    if record.get("unit") == "deg":
+        # Angular: value_mm is actually degrees, set directly without unit suffix
+        # Inventor expects plain number for angle parameters when setting via Expression
+        record["param"].Expression = f"{value_mm:.9f}"
+    else:
+        # Linear: convert mm to cm and add unit suffix
+        record["param"].Expression = f"{value_mm / 10.0:.9f} mm"
 
 
 def dimension_type_is_angular(dim: Any) -> bool:
@@ -539,8 +572,12 @@ def drawing_dimensions(drawing: Any) -> list[dict[str, Any]]:
             else:
                 unit = "mm"
             try:
-                factor = 180.0 / math.pi if unit == "deg" else 10.0
-                value_mm = float(value) * factor
+                # For angular dimensions: ModelValue/Value is already in degrees (1:1)
+                # For linear dimensions: Value is in cm, convert to mm (* 10.0)
+                if unit == "deg":
+                    value_mm = float(value)  # Already in degrees
+                else:
+                    value_mm = float(value) * 10.0  # Convert cm to mm
             except (TypeError, ValueError):
                 value_mm = parse_angle_deg(display) if unit == "deg" else parse_mm(display)
             if value_mm is None:
@@ -691,8 +728,12 @@ def measure(dimensions: Sequence[dict[str, Any]]) -> np.ndarray:
         if value is None:
             value = get(d["dim"], "Value", None)
         try:
-            factor = 180.0 / math.pi if d.get("unit") == "deg" else 10.0
-            values.append(float(value) * factor)
+            # For angular dimensions: ModelValue/Value is already in degrees (1:1)
+            # For linear dimensions: Value is in cm, convert to mm (* 10.0)
+            if d.get("unit") == "deg":
+                values.append(float(value))  # Already in degrees
+            else:
+                values.append(float(value) * 10.0)  # Convert cm to mm
         except (TypeError, ValueError):
             display = dimension_display_text(d["dim"])
             fallback = parse_angle_deg(display) if d.get("unit") == "deg" else parse_mm(display)
