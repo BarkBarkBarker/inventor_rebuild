@@ -480,7 +480,14 @@ def all_part_parameters(part: Any, dimensions: Sequence[dict[str, Any]] | None =
 
 def param_mm(record: dict[str, Any]) -> float:
     factor = 180.0 / math.pi if record.get("unit") == "deg" else 10.0
-    return float(record["param"].Value) * factor
+    try:
+        return float(record["param"].Value) * factor
+    except Exception:
+        expr = text(get(record["param"], "Expression"))
+        parsed = parse_angle_deg(expr) if record.get("unit") == "deg" else parse_mm(expr)
+        if parsed is not None:
+            return float(parsed)
+        raise
 
 
 def set_param_mm(record: dict[str, Any], value_mm: float) -> None:
@@ -929,6 +936,24 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
         parameters = all_part_parameters(part, dimension_records)
         rebuild(app, part, drawing)
 
+    def parameter_by_name(name: str) -> dict[str, Any] | None:
+        for record in parameters:
+            if record["name"] == name:
+                return record
+        return None
+
+    def parameter_column(name: str) -> int | None:
+        for index, record in enumerate(parameters):
+            if record["name"] == name:
+                return index
+        return None
+
+    def current_expressions_by_name() -> dict[str, str]:
+        return {
+            record["name"]: text(get(record["param"], "Expression"))
+            for record in parameters
+        }
+
     target_values = np.asarray([x["target_mm"] for x in targets], dtype=float)
     target_min_values = np.asarray([
         x.get("target_min_mm", x["target_mm"]) for x in targets
@@ -998,31 +1023,39 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             return False
         return True
 
-    def restore_expressions(expressions: Sequence[str]) -> None:
-        for record, expression in zip(parameters, expressions):
-            if is_variation_allowed(record["name"]):
-                try:
-                    record["param"].Expression = expression
-                except Exception:
-                    pass
+    def restore_expressions(expressions_by_name: dict[str, str]) -> None:
+        for name, expression in expressions_by_name.items():
+            record = parameter_by_name(name)
+            if record is None or not is_variation_allowed(name):
+                continue
+            try:
+                record["param"].Expression = expression
+            except Exception:
+                pass
 
     def identify_integrity_culprits(
-        delta: np.ndarray,
+        delta_by_name: dict[str, float],
         alpha: float,
-        base_expressions: Sequence[str],
+        base_expressions: dict[str, str],
         stage: str,
     ) -> list[str]:
         """When a multi-parameter step breaks the model, find unstable parameters."""
         culprits: list[str] = []
-        significant = [
-            (index, record, float(delta[index]))
-            for index, record in enumerate(parameters)
-            if is_variation_allowed(record["name"]) and abs(float(delta[index])) >= 1e-9
-        ]
-        significant.sort(key=lambda item: abs(item[2]), reverse=True)
-        for index, record, step in significant:
+        significant = sorted(
+            (
+                (name, step)
+                for name, step in delta_by_name.items()
+                if is_variation_allowed(name) and abs(float(step)) >= 1e-9
+            ),
+            key=lambda item: abs(item[1]),
+            reverse=True,
+        )
+        for name, step in significant:
             restore_expressions(base_expressions)
             rebuild(app, part, drawing)
+            record = parameter_by_name(name)
+            if record is None:
+                continue
             set_param_mm(
                 record,
                 param_mm(record) + float(np.clip(alpha * step, -max_step_mm, max_step_mm)),
@@ -1031,33 +1064,33 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             broken = validate_drawing_dimensions(dimension_records)
             if broken:
                 record_integrity_failure(
-                    record["name"],
+                    name,
                     f"модель ломается при одиночном шаге ({stage})",
                 )
                 refresh_after_rollback()
-                culprits.append(record["name"])
+                culprits.append(name)
             else:
                 restore_expressions(base_expressions)
                 rebuild(app, part, drawing)
         return culprits
 
     def try_apply_delta(
-        delta: np.ndarray,
+        delta_by_name: dict[str, float],
         baseline_values: np.ndarray,
         stage: str,
-        active_indices: Sequence[int] | None = None,
+        active_names: Sequence[str] | None = None,
     ) -> tuple[bool, np.ndarray | None, float | None, tuple[int, float, float] | None]:
         """Apply a candidate parameter step and accept it by lexicographic score."""
-        if active_indices is None:
-            active_indices = [
-                index for index, record in enumerate(parameters)
-                if is_variation_allowed(record["name"]) and abs(float(delta[index])) >= 1e-9
+        if active_names is None:
+            active_names = [
+                name for name, step in delta_by_name.items()
+                if is_variation_allowed(name) and abs(float(step)) >= 1e-9
             ]
-        if not active_indices:
+        if not active_names:
             return False, None, None, None
 
         baseline_score = current_score(baseline_values)
-        base_expressions = [text(get(record["param"], "Expression")) for record in parameters]
+        base_expressions = current_expressions_by_name()
         best_candidate: np.ndarray | None = None
         best_alpha: float | None = None
         best_score: tuple[int, float, float] | None = None
@@ -1065,15 +1098,17 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
         for alpha in (1.0, 0.5, 0.25, 0.125, 0.0625, 0.03125):
             restore_expressions(base_expressions)
             rebuild(app, part, drawing)
-            for index in active_indices:
-                record = parameters[index]
+            for name in active_names:
+                record = parameter_by_name(name)
+                if record is None:
+                    continue
                 set_param_mm(
                     record,
-                    param_mm(record) + float(np.clip(alpha * delta[index], -max_step_mm, max_step_mm)),
+                    param_mm(record) + float(np.clip(alpha * delta_by_name[name], -max_step_mm, max_step_mm)),
                 )
             rebuild(app, part, drawing)
             if not check_integrity(f"{stage}, alpha={alpha:g}"):
-                identify_integrity_culprits(delta, alpha, base_expressions, stage)
+                identify_integrity_culprits(delta_by_name, alpha, base_expressions, stage)
                 continue
 
             candidate = measure(target_dims)
@@ -1093,11 +1128,13 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
 
         restore_expressions(base_expressions)
         rebuild(app, part, drawing)
-        for index in active_indices:
-            record = parameters[index]
+        for name in active_names:
+            record = parameter_by_name(name)
+            if record is None:
+                continue
             set_param_mm(
                 record,
-                param_mm(record) + float(np.clip(best_alpha * delta[index], -max_step_mm, max_step_mm)),
+                param_mm(record) + float(np.clip(best_alpha * delta_by_name[name], -max_step_mm, max_step_mm)),
             )
         rebuild(app, part, drawing)
         return True, measure(target_dims), best_alpha, best_score
@@ -1110,15 +1147,16 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             return finish(current)
 
         jacobian = np.zeros((len(targets), len(parameters)))
-        parameter_count = len(parameters)
-        for j in range(parameter_count):
-            record = parameters[j]
-            name = record["name"]
+        column_by_name = {record["name"]: index for index, record in enumerate(parameters)}
+        for name in list(column_by_name):
             if not is_variation_allowed(name):
                 continue
-            old_expression = text(get(record["param"], "Expression"))
             column_valid = False
             for attempt, perturbation in enumerate((eps_mm, eps_mm * 0.5, eps_mm * 0.25)):
+                record = parameter_by_name(name)
+                if record is None:
+                    break
+                old_expression = text(get(record["param"], "Expression"))
                 try:
                     record["iteration_expression"] = old_expression
                     set_param_mm(record, param_mm(record) + perturbation)
@@ -1132,10 +1170,15 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                         continue
                     perturbed = measure(target_dims)
                     if not np.isnan(perturbed).any():
-                        jacobian[:, j] = (perturbed - current) / perturbation
+                        column = parameter_column(name)
+                        if column is not None:
+                            jacobian[:, column] = (perturbed - current) / perturbation
                         column_valid = True
                         break
                 finally:
+                    record = parameter_by_name(name)
+                    if record is None:
+                        continue
                     try:
                         record["param"].Expression = old_expression
                         rebuild(app, part, drawing)
@@ -1310,14 +1353,16 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             sub_delta, *_ = np.linalg.lstsq(sub_jacobian, residual[rows], rcond=None)
             if not np.isfinite(sub_delta).any() or np.max(np.abs(sub_delta)) < 1e-9:
                 continue
-            delta = np.zeros(len(parameters), dtype=float)
-            for local_col, global_col in enumerate(cols):
-                delta[global_col] = float(sub_delta[local_col])
+            block_names = [parameters[global_col]["name"] for global_col in cols]
+            delta_by_name = {
+                block_names[local_col]: float(sub_delta[local_col])
+                for local_col in range(len(cols))
+            }
             block_accepted, block_candidate, block_alpha, block_score = try_apply_delta(
-                delta,
+                delta_by_name,
                 baseline_values,
                 stage=f"локальный блок {block_index}, итерация {iteration + 1}",
-                active_indices=cols,
+                active_names=block_names,
             )
             if block_accepted and block_candidate is not None and block_score is not None:
                 previous_score = baseline_score
@@ -1345,11 +1390,15 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
         if not accepted:
             reduced_jacobian = jacobian[:, active_columns]
             reduced_delta, *_ = np.linalg.lstsq(reduced_jacobian, residual, rcond=None)
-            delta = np.zeros(len(parameters), dtype=float)
-            delta[active_columns] = reduced_delta
-            if np.isfinite(delta).all() and np.max(np.abs(delta)) >= 1e-9:
+            delta_by_name = {
+                parameters[col]["name"]: float(reduced_delta[index])
+                for index, col in enumerate(active_columns)
+            }
+            if delta_by_name and all(
+                math.isfinite(step) for step in delta_by_name.values()
+            ) and max(abs(step) for step in delta_by_name.values()) >= 1e-9:
                 global_accepted, global_candidate, global_alpha, global_score = try_apply_delta(
-                    delta,
+                    delta_by_name,
                     baseline_values,
                     stage=f"глобальная итерация {iteration + 1}",
                 )
