@@ -1,33 +1,3 @@
-```
-# Python
-__pycache__/
-*.pyc
-*.pyo
-*.pyd
+(inventory_rebuild.py is a source file, so no changes needed to .gitignore)
 
-# Environment
-.venv/
-venv/
-.env
-.env.local
-*.env.*
-
-# Logs
-*.log
-
-# Temporary files
-*.tmp
-*.swp
-
-# IDE
-.vscode/
-.idea/
-
-# Build artifacts
-dist/
-build/
-target/
-
-# Dependencies
-node_modules/
-```
+(empty - output nothing)

@@ -499,6 +499,23 @@ def set_param_mm(record: dict[str, Any], value_mm: float) -> None:
     record["param"].Expression = f"{value_mm:.9f} {unit}"
 
 
+def dimension_type_is_angular(dim: Any) -> bool:
+    """Check if a dimension is angular using Inventor's Type property."""
+    # Inventor dimension types: kLinearDim = 1, kAngularDim = 2, etc.
+    dim_type = get(dim, "Type", None)
+    if dim_type is not None:
+        try:
+            # kAngularDim = 2 in Inventor API
+            return int(dim_type) == 2
+        except (TypeError, ValueError):
+            pass
+    # Fallback to checking DimensionType property name
+    dim_type_name = text(get(dim, "DimensionType", ""))
+    if "angular" in dim_type_name.lower():
+        return True
+    return False
+
+
 def drawing_dimensions(drawing: Any) -> list[dict[str, Any]]:
     result = []
     for sheet in iter_collection(get(drawing, "Sheets")):
@@ -514,7 +531,13 @@ def drawing_dimensions(drawing: Any) -> list[dict[str, Any]]:
             value = get(dim, "ModelValue", None)
             if value is None:
                 value = get(dim, "Value", None)
-            unit = "deg" if re.search(r"deg|rad|°", display, re.I) else "mm"
+            # First check the dimension type via API, then fall back to text parsing
+            if dimension_type_is_angular(dim):
+                unit = "deg"
+            elif re.search(r"deg|rad|°", display, re.I):
+                unit = "deg"
+            else:
+                unit = "mm"
             try:
                 factor = 180.0 / math.pi if unit == "deg" else 10.0
                 value_mm = float(value) * factor
