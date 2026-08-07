@@ -751,9 +751,11 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             error = abs(float(value) - float(target["target_mm"]))
             status = "в диапазоне" if low - tolerance_mm <= value <= high + tolerance_mm else "вне диапазона"
             logging.info(
-                "%s | %s | %.6g | %.6g | %.6g | %s",
+                "%s | %s | %.6g %s | %.6g %s | %.6g %s | %s",
                 index, target.get("label", target.get("old_text", "")),
-                target["target_mm"], value, error, status,
+                target["target_mm"], "°" if target.get("unit") == "deg" else "мм",
+                value, "°" if target.get("unit") == "deg" else "мм",
+                error, "°" if target.get("unit") == "deg" else "мм", status,
             )
 
     def refresh_after_rollback() -> None:
@@ -1077,8 +1079,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     rebuild(app, part, drawing)
     dimensions = drawing_dimensions(drawing)
     matches = match_changes(dimensions, changes, tol_mm=0.02)
-    targets = [{"dim": dimensions[m["dimension_index"]]["dim"],
-                "target_mm": m["change"].new_mm} for m in matches]
+    targets = []
+    for match in matches:
+        change = match["change"]
+        target = dict(dimensions[match["dimension_index"]])
+        target["target_mm"] = change.new_mm
+        target["target_min_mm"] = change.new_min_mm
+        target["target_max_mm"] = change.new_max_mm
+        target["unit"] = change.unit
+        targets.append(target)
     parameters = all_part_parameters(part)
     final = solve(app, part, drawing, parameters, targets, eps_mm=0.05,
                   max_iter=8, tolerance_mm=0.02, max_step_mm=1.0)
