@@ -448,9 +448,20 @@ def all_part_parameters(part: Any, dimensions: Sequence[dict[str, Any]] | None =
             continue
         if not math.isfinite(value):
             continue
+        # Determine parameter units from Inventor's UnitsType property first,
+        # then fall back to parsing the expression for legacy compatibility.
+        units_type = text(get(p, "UnitsType", ""))
+        units_value = text(get(p, "Units", ""))
+        combined_units = f"{units_type} {units_value}".lower()
+        if re.search(r"(?:angle|deg|rad|град|°)", combined_units, re.I):
+            unit = "deg"
+        elif re.search(r"(?:length|mm|cm|m|inch|in|ft)", combined_units, re.I):
+            unit = "mm"
+        else:
+            unit = "deg" if re.search(r"deg|rad|°", expr, re.I) else "mm"
         result.append({"param": p, "name": name,
                        "expression": expr, "value_cm": value,
-                       "unit": "deg" if re.search(r"deg|rad|°", expr, re.I) else "mm"})
+                       "unit": unit})
     if linked_parameters:
         logging.info(
             "Зависимые параметры исключены из решения: %s",
