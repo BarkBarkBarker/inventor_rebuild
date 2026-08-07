@@ -95,8 +95,13 @@ def parse_angle_deg(value: Any) -> float | None:
     s = text(value).replace(",", ".")
     # Debug: print what we receive for angle parsing
     if value is not None and str(value).strip():
-        print(f"DEBUG parse_angle_deg: received value={repr(value)}, text={repr(s)}")
-    if not s or not re.search(r"(?:°|deg|рад|rad)", s, re.I):
+        print(f"DEBUG parse_angle_deg: received value={repr(value)}, text={repr(s)}, has_symbols={bool(re.search(r'(?:°|˚|∘|deg|град|рад|rad)', s, re.I))}")
+    if not s:
+        return None
+    # Check for various degree symbols and text indicators
+    # ° (U+00B0), ˚ (U+02DA), ∘ (U+2218), and common text representations
+    has_degree = bool(re.search(r"(?:°|˚|∘|deg|град|рад|rad)", s, re.I))
+    if not has_degree:
         return None
     match = re.search(r"[-+]?(?:\d+(?:\.\d+)?|\.\d+)", s)
     if not match:
