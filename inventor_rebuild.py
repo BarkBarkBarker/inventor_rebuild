@@ -420,20 +420,45 @@ def all_part_parameters(part: Any, dimensions: Sequence[dict[str, Any]] | None =
     params = get(get(part, "ComponentDefinition"), "Parameters")
     if params is None:
         return result
+    groups = []
     for group_name in ("UserParameters", "ModelParameters"):
-        for p in iter_collection(get(params, group_name)):
-            expr = text(get(p, "Expression"))
-            if not expr or not bool(get(p, "IsModifiable", True)):
-                continue
-            try:
-                value = float(p.Value)
-            except Exception:
-                continue
-            if not math.isfinite(value):
-                continue
-            result.append({"param": p, "name": text(get(p, "Name", "Unnamed")),
-                           "expression": expr, "value_cm": value,
-                           "unit": "deg" if re.search(r"deg|rad|°", expr, re.I) else "mm"})
+        groups.extend(list(iter_collection(get(params, group_name))))
+    parameter_names = {
+        text(get(parameter, "Name", ""))
+        for parameter in groups
+        if text(get(parameter, "Name", ""))
+    }
+    linked_parameters = []
+    for p in groups:
+        name = text(get(p, "Name", "Unnamed"))
+        expr = text(get(p, "Expression"))
+        if not expr or not bool(get(p, "IsModifiable", True)):
+            continue
+        references = [
+            other_name for other_name in parameter_names
+            if other_name != name
+            and re.search(rf"(?<![\w]){re.escape(other_name)}(?![\w])", expr, re.I)
+        ]
+        if references:
+            linked_parameters.append((name, references, expr))
+            continue
+        try:
+            value = float(p.Value)
+        except Exception:
+            continue
+        if not math.isfinite(value):
+            continue
+        result.append({"param": p, "name": name,
+                       "expression": expr, "value_cm": value,
+                       "unit": "deg" if re.search(r"deg|rad|°", expr, re.I) else "mm"})
+    if linked_parameters:
+        logging.info(
+            "Зависимые параметры исключены из решения: %s",
+            "; ".join(
+                f"{name} -> {', '.join(references)} ({expression})"
+                for name, references, expression in linked_parameters
+            ),
+        )
     if dimensions:
         for record in result:
             factor = 180.0 / math.pi if record.get("unit") == "deg" else 10.0
