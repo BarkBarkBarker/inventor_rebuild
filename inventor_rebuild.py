@@ -523,12 +523,17 @@ def drawing_dimensions(drawing: Any) -> list[dict[str, Any]]:
                            "dim": dim, "value_mm": float(value_mm), "text": display,
                            "unit": unit,
                            "tolerance_mm": dimension_tolerance_mm(dim),
-                           "attached_initial": get(dim, "Attached", None)})
+                           "attached_initial": get(dim, "Attached", None),
+                           "model_value": get(dim, "ModelValue", None)})
     return result
 
 
-def validate_drawing_dimensions(dimensions: Sequence[dict[str, Any]]) -> list[str]:
-    """Return descriptions of dimensions that are no longer model-attached."""
+def validate_drawing_dimensions(dimensions: Sequence[dict[str, Any]], previous_values: np.ndarray | None = None) -> list[str]:
+    """Return descriptions of dimensions that are no longer model-attached or have broken values.
+    
+    Checks both the Attached flag and detects when dimension values become zero or 
+    change unrealistically (indicating loss of association with correct geometry).
+    """
     broken = []
     for index, record in enumerate(dimensions):
         initial = record.get("attached_initial")
@@ -537,6 +542,36 @@ def validate_drawing_dimensions(dimensions: Sequence[dict[str, Any]]) -> list[st
             broken.append(
                 f"#{index} {record.get('text', '')!r} on {record.get('sheet', '')}"
             )
+            continue
+        
+        # Check for sudden zero values or unrealistic jumps - this catches cases where
+        # dimension appears attached but has jumped to wrong geometry (e.g., value becomes 0)
+        current_value = record.get("value_mm")
+        if current_value is not None and previous_values is not None:
+            prev_value = previous_values[index] if index < len(previous_values) else None
+            if prev_value is not None:
+                # Detect sudden drop to zero (or near-zero) from a non-zero value
+                # This is the main symptom: dimension stays "black" (attached) but value collapses
+                if abs(prev_value) > 1e-6 and abs(current_value) < 1e-6:
+                    broken.append(
+                        f"#{index} {record.get('text', '')!r} on {record.get('sheet', '')} "
+                        f"(значение схлопнулось в ноль: {prev_value:.6g} -> {current_value:.6g})"
+                    )
+                    continue
+                
+                # Detect suspicious changes to round numbers that indicate geometry switch
+                # Heuristic: large relative change + new value is a "nice" round number
+                if abs(prev_value) > 1e-3:
+                    relative_change = abs(current_value - prev_value) / abs(prev_value)
+                    # Flag if >80% change AND new value is suspiciously round
+                    if relative_change > 0.8:
+                        # Common round values that often indicate default/zero state
+                        round_values = {0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 10.0, 20.0, 50.0}
+                        if any(abs(current_value - rv) < 1e-9 for rv in round_values):
+                            broken.append(
+                                f"#{index} {record.get('text', '')!r} on {record.get('sheet', '')} "
+                                f"(подозрительное изменение: {prev_value:.6g} -> {current_value:.6g})"
+                            )
     return broken
 
 
@@ -1006,10 +1041,10 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
         return bool(np.all(values >= target_min_values - tolerance_mm)
                     and np.all(values <= target_max_values + tolerance_mm))
 
-    def check_integrity(stage: str, suspect_param: str | None = None) -> bool:
+    def check_integrity(stage: str, suspect_param: str | None = None, previous_values: np.ndarray | None = None) -> bool:
         if output_part is None or output_drawing is None or original_part is None:
             return True
-        broken = validate_drawing_dimensions(dimension_records)
+        broken = validate_drawing_dimensions(dimension_records, previous_values)
         if broken:
             logging.error("Размеры отсоединились на этапе %s: %s", stage, "; ".join(broken))
             record_integrity_failure(
@@ -1038,6 +1073,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
         alpha: float,
         base_expressions: dict[str, str],
         stage: str,
+        previous_values: np.ndarray | None = None,
     ) -> list[str]:
         """When a multi-parameter step breaks the model, find unstable parameters."""
         culprits: list[str] = []
@@ -1061,7 +1097,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                 param_mm(record) + float(np.clip(alpha * step, -max_step_mm, max_step_mm)),
             )
             rebuild(app, part, drawing)
-            broken = validate_drawing_dimensions(dimension_records)
+            broken = validate_drawing_dimensions(dimension_records, previous_values)
             if broken:
                 record_integrity_failure(
                     name,
@@ -1107,8 +1143,8 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                     param_mm(record) + float(np.clip(alpha * delta_by_name[name], -max_step_mm, max_step_mm)),
                 )
             rebuild(app, part, drawing)
-            if not check_integrity(f"{stage}, alpha={alpha:g}"):
-                identify_integrity_culprits(delta_by_name, alpha, base_expressions, stage)
+            if not check_integrity(f"{stage}, alpha={alpha:g}", previous_values=baseline_values):
+                identify_integrity_culprits(delta_by_name, alpha, base_expressions, stage, baseline_values)
                 continue
 
             candidate = measure(target_dims)
@@ -1164,6 +1200,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                     if not check_integrity(
                         f"возмущение параметра {name}, eps={perturbation:g}",
                         suspect_param=name,
+                        previous_values=current,
                     ):
                         if attempt == 2:
                             ban_parameter(name, "не удалось построить чувствительность даже с малым шагом")
@@ -1226,6 +1263,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                 if check_integrity(
                     f"прямая пара {record['name']}, итерация {iteration + 1}, scale={step_scale:g}",
                     suspect_param=record["name"],
+                    previous_values=current,
                 ):
                     direct_applied = True
                     break
