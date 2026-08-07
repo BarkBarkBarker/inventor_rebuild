@@ -512,14 +512,18 @@ def param_mm(record: dict[str, Any]) -> float:
     For linear parameters: Value is in cm, convert to mm (* 10.0)
     For angular parameters: Value is already in degrees, return as-is (1:1 scale for comparison)
     """
-    if record.get("unit") == "deg":
-        # Angular parameters are stored in degrees in Inventor
-        # Return degrees directly for 1:1 comparison with angular drawing dimensions
-        return float(record["param"].Value)
-    else:
-        # Linear parameters are stored in cm in Inventor
-        # Convert to mm for comparison with linear drawing dimensions
-        return float(record["param"].Value) * 10.0
+    try:
+        if record.get("unit") == "deg":
+            # Angular parameters are stored in degrees in Inventor
+            # Return degrees directly for 1:1 comparison with angular drawing dimensions
+            return float(record["param"].Value)
+        else:
+            # Linear parameters are stored in cm in Inventor
+            # Convert to mm for comparison with linear drawing dimensions
+            return float(record["param"].Value) * 10.0
+    except Exception as e:
+        logging.error("Ошибка чтения параметра %s: %s", record.get("name", "?"), e)
+        raise
 
 
 def set_param_mm(record: dict[str, Any], value_mm: float) -> None:
@@ -551,6 +555,14 @@ def dimension_type_is_angular(dim: Any) -> bool:
     dim_type_name = text(get(dim, "DimensionType", ""))
     if "angular" in dim_type_name.lower():
         return True
+    # Additional fallback: check GeneralDimensionType for angular dimensions
+    gen_dim_type = get(dim, "GeneralDimensionType", None)
+    if gen_dim_type is not None:
+        try:
+            # kAngularGeneralDimension = 4 in some Inventor versions
+            return int(gen_dim_type) == 4
+        except (TypeError, ValueError):
+            pass
     return False
 
 
@@ -570,17 +582,17 @@ def drawing_dimensions(drawing: Any) -> list[dict[str, Any]]:
             if value is None:
                 value = get(dim, "Value", None)
             # First check the dimension type via API, then fall back to text parsing
-            if dimension_type_is_angular(dim):
-                unit = "deg"
-            elif re.search(r"deg|rad|°", display, re.I):
+            is_angular = dimension_type_is_angular(dim)
+            has_degree_symbol = bool(re.search(r"deg|rad|°", display, re.I))
+            if is_angular or has_degree_symbol:
                 unit = "deg"
             else:
                 unit = "mm"
             try:
-                # For angular dimensions: ModelValue/Value is already in degrees (1:1)
+                # For angular dimensions: ModelValue/Value is in radians, convert to degrees
                 # For linear dimensions: Value is in cm, convert to mm (* 10.0)
                 if unit == "deg":
-                    value_mm = float(value)  # Already in degrees
+                    value_mm = float(value) * 180.0 / math.pi  # Convert radians to degrees
                 else:
                     value_mm = float(value) * 10.0  # Convert cm to mm
             except (TypeError, ValueError):
