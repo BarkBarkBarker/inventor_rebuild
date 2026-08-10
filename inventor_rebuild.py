@@ -448,9 +448,11 @@ def all_part_parameters(part: Any, dimensions: Sequence[dict[str, Any]] | None =
             continue
         if not math.isfinite(value):
             continue
+        # Расширенное определение угловых единиц (русские и английские варианты)
+        unit = "deg" if re.search(r"deg|rad|°|град|радиан|′|\"|min", expr, re.I) else "mm"
         result.append({"param": p, "name": name,
                        "expression": expr, "value_cm": value,
-                       "unit": "deg" if re.search(r"deg|rad|°", expr, re.I) else "mm"})
+                       "unit": unit})
     if linked_parameters:
         logging.info(
             "Зависимые параметры исключены из решения: %s",
@@ -477,6 +479,60 @@ def all_part_parameters(part: Any, dimensions: Sequence[dict[str, Any]] | None =
         result.sort(key=lambda record: (record["priority_distance_mm"], record["name"]))
     return result
 
+def collect_taper_parameters(part: Any) -> set[str]:
+    """Собрать имена параметров конусности из всех фич модели.
+    
+    Эти параметры (обычно 0°) не следует менять, так как это приводит
+    к вырожденным поверхностям и изменению топологии.
+    """
+    taper_names: set[str] = set()
+    comp_def = get(part, "ComponentDefinition")
+    if comp_def is None:
+        return taper_names
+    
+    features = get(comp_def, "Features")
+    if features is None:
+        return taper_names
+    
+    for feature in iter_collection(features):
+        # Разные типы фич могут иметь параметры конусности
+        for attr_name in ("TaperAngle", "TaperAngle1", "TaperAngle2", 
+                          "TaperAngleLeft", "TaperAngleRight"):
+            taper_param = get(feature, attr_name)
+            if taper_param is not None:
+                param_name = text(get(taper_param, "Name"))
+                if param_name:
+                    taper_names.add(param_name)
+                    logging.debug(
+                        "Найден параметр конусности: %s (фича: %s)",
+                        param_name, text(get(feature, "Name", "Unknown")),
+                    )
+    
+    # Дополнительная эвристика: угловые параметры с нулевым значением
+    # и именем, похожим на стандартные имена конусности
+    params = get(comp_def, "Parameters")
+    if params is not None:
+        for group_name in ("UserParameters", "ModelParameters"):
+            for p in iter_collection(get(params, group_name)):
+                name = text(get(p, "Name", ""))
+                expr = text(get(p, "Expression", ""))
+                # Проверяем, является ли параметр угловым и нулевым
+                if re.search(r"град|deg|rad|°", expr, re.I):
+                    try:
+                        value = float(get(p, "Value", 1.0))
+                        if abs(value) < 1e-10:  # Практически ноль
+                            # Проверяем имя на типичные паттерны конусности
+                            if re.search(r"taper|конус|конусн|уклон", name, re.I):
+                                taper_names.add(name)
+                    except (TypeError, ValueError):
+                        pass
+    
+    if taper_names:
+        logging.info(
+            "Параметры конусности исключены из варьирования: %s",
+            ", ".join(sorted(taper_names)),
+        )
+    return taper_names
 
 def param_mm(record: dict[str, Any]) -> float:
     factor = 180.0 / math.pi if record.get("unit") == "deg" else 10.0
@@ -916,6 +972,7 @@ def find_direct_pairs(jacobian: np.ndarray, current_values: np.ndarray,
     return pairs
 
 
+
 def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], targets: list[dict[str, Any]], eps_mm: float,
           max_iter: int, tolerance_mm: float, max_step_mm: float,
           output_part: Path | None = None, output_drawing: Path | None = None,
@@ -934,6 +991,37 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
         record["name"]: text(get(record["param"], "Expression"))
         for record in parameters
     }
+
+    taper_parameter_names = collect_taper_parameters(part)
+    for name in taper_parameter_names:
+        if name not in banned_parameter_names:
+            banned_parameter_names.add(name)
+            fixed_parameter_names.add(name)
+            logging.info("Параметр конусности %s заблокирован от изменений", name)
+
+    active_transaction: Any = None
+
+    def start_transaction(name: str) -> Any:
+        """Начать транзакцию для группы изменений"""
+        try:
+            return app.TransactionManager.StartTransaction(part, name)
+        except Exception as e:
+            logging.error("Не удалось начать транзакцию %s: %s", name, e)
+            return None
+
+    def end_transaction(transaction: Any, commit: bool = True) -> bool:
+        """Завершить транзакцию: commit=True - сохранить, False - откатить"""
+        if transaction is None:
+            return True
+        try:
+            if commit:
+                transaction.End()
+            else:
+                transaction.Abort()
+            return True
+        except Exception as e:
+            logging.error("Ошибка при завершении транзакции: %s", e)
+            return False
 
     def is_variation_allowed(name: str) -> bool:
         return name not in fixed_parameter_names and name not in banned_parameter_names
@@ -992,22 +1080,18 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             )
 
     def refresh_after_rollback() -> None:
+        """Обновить состояние после отката транзакции без переоткрытия файлов"""
         nonlocal part, drawing, parameters, dimension_records, last_good_all_values
-        if output_part is None or output_drawing is None or original_part is None:
-            return
-        part, drawing = reopen_clean_documents(
-            app, part, drawing, output_part, output_drawing, original_part
-        )
-        refreshed_dimensions = drawing_dimensions(drawing)
+        # После отката транзакции просто обновляем ссылки на размеры
+        dimension_records = drawing_dimensions(drawing)
         for target in targets:
             source_index = target.get("source_index")
-            if source_index is not None and source_index < len(refreshed_dimensions):
-                target["dim"] = refreshed_dimensions[source_index]["dim"]
+            if source_index is not None and source_index < len(dimension_records):
+                target["dim"] = dimension_records[source_index]["dim"]
         for record in dimension_records:
             source_index = record.get("source_index")
-            if source_index is not None and source_index < len(refreshed_dimensions):
-                record["dim"] = refreshed_dimensions[source_index]["dim"]
-        dimension_records = refreshed_dimensions
+            if source_index is not None and source_index < len(dimension_records):
+                record["dim"] = dimension_records[source_index]["dim"]
         parameters = all_part_parameters(part, dimension_records)
         rebuild(app, part, drawing)
         last_good_all_values = measure(dimension_records)
@@ -1058,6 +1142,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             if (
                 name in fixed_parameter_names
                 and name not in direct_discovered_names
+                and name not in banned_parameter_names
                 and name in initial_parameter_expressions
             ):
                 try:
@@ -1085,7 +1170,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                     and np.all(values <= target_max_values + tolerance_mm))
 
     def dimension_integrity_issues(
-    reference_all_values: np.ndarray | None = None,
+        reference_all_values: np.ndarray | None = None,
     ) -> list[str]:
         current_all_values = measure(dimension_records)
         return validate_measured_dimensions(
@@ -1108,10 +1193,6 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             record_integrity_failure(
                 suspect_param,
                 f"модель ломается при изменении ({stage})",
-            )
-            refresh_after_rollback()
-            logging.warning(
-                "Состояние откатано; расчёт матрицы продолжается со следующего параметра"
             )
             return False
         return True
@@ -1162,27 +1243,38 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             reverse=True,
         )
         for name, step in significant:
-            restore_expressions(base_expressions)
-            rebuild(app, part, drawing)
-            record = parameter_by_name(name)
-            if record is None:
-                continue
-            set_param_mm(
-                record,
-                param_mm(record) + float(np.clip(alpha * step, -max_step_mm, max_step_mm)),
-            )
-            rebuild(app, part, drawing)
-            broken = dimension_integrity_issues(reference_all_values)
-            if broken:
-                record_integrity_failure(
-                    name,
-                    f"модель ломается при одиночном шаге ({stage})",
-                )
-                refresh_after_rollback()
-                culprits.append(name)
-            else:
+            # Пробуем изменить только один параметр в транзакции
+            transaction = start_transaction(f"Проверка виновника {name}")
+            try:
                 restore_expressions(base_expressions)
                 rebuild(app, part, drawing)
+                record = parameter_by_name(name)
+                if record is None:
+                    end_transaction(transaction, commit=False)
+                    continue
+                set_param_mm(
+                    record,
+                    param_mm(record) + float(np.clip(alpha * step, -max_step_mm, max_step_mm)),
+                )
+                rebuild(app, part, drawing)
+                broken = dimension_integrity_issues(reference_all_values)
+                
+                # Откатываем пробное изменение
+                end_transaction(transaction, commit=False)
+                
+                if broken:
+                    record_integrity_failure(
+                        name,
+                        f"модель ломается при одиночном шаге ({stage})",
+                    )
+                    culprits.append(name)
+                else:
+                    # Восстанавливаем базовое состояние
+                    restore_expressions(base_expressions)
+                    rebuild(app, part, drawing)
+            except Exception as e:
+                end_transaction(transaction, commit=False)
+                logging.error("Ошибка при проверке виновника %s: %s", name, e)
         return culprits
 
     def try_apply_delta(
@@ -1211,6 +1303,60 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
         best_score: tuple[int, float, float] | None = None
 
         for alpha in (1.0, 0.5, 0.25, 0.125, 0.0625, 0.03125):
+            # Начинаем транзакцию для пробного шага
+            transaction = start_transaction(f"Пробный шаг alpha={alpha}")
+            try:
+                restore_expressions(base_expressions)
+                rebuild(app, part, drawing)
+                for name in active_names:
+                    record = parameter_by_name(name)
+                    if record is None:
+                        continue
+                    set_param_mm(
+                        record,
+                        param_mm(record) + float(np.clip(alpha * delta_by_name[name], -max_step_mm, max_step_mm)),
+                    )
+                rebuild(app, part, drawing)
+                
+                if not check_integrity(
+                    f"{stage}, alpha={alpha:g}",
+                    reference_all_values=reference_all_values,
+                ):
+                    # Откатываем транзакцию при поломке
+                    end_transaction(transaction, commit=False)
+                    identify_integrity_culprits(
+                        delta_by_name, alpha, base_expressions, stage, reference_all_values,
+                    )
+                    continue
+
+                candidate = measure(target_dims)
+                if np.isnan(candidate).any():
+                    end_transaction(transaction, commit=False)
+                    continue
+                    
+                candidate_score = current_score(candidate)
+                if score_is_better(candidate_score, baseline_score):
+                    if best_score is None or score_is_better(candidate_score, best_score):
+                        best_candidate = candidate
+                        best_alpha = alpha
+                        best_score = candidate_score
+                
+                # Откатываем после измерения (лучший вариант сохраним позже)
+                end_transaction(transaction, commit=False)
+                
+            except Exception as e:
+                # При ошибке откатываем транзакцию
+                end_transaction(transaction, commit=False)
+                logging.error("Ошибка в транзакции alpha=%s: %s", alpha, e)
+
+        if best_candidate is None:
+            restore_expressions(base_expressions)
+            rebuild(app, part, drawing)
+            return False, None, None, None
+
+        # Применяем лучший вариант уже в новой транзакции
+        final_transaction = start_transaction(f"Финальное применение alpha={best_alpha}")
+        try:
             restore_expressions(base_expressions)
             rebuild(app, part, drawing)
             for name in active_names:
@@ -1219,52 +1365,27 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                     continue
                 set_param_mm(
                     record,
-                    param_mm(record) + float(np.clip(alpha * delta_by_name[name], -max_step_mm, max_step_mm)),
+                    param_mm(record) + float(np.clip(best_alpha * delta_by_name[name], -max_step_mm, max_step_mm)),
                 )
             rebuild(app, part, drawing)
+            
             if not check_integrity(
-                f"{stage}, alpha={alpha:g}",
+                f"{stage}, финальное применение alpha={best_alpha:g}",
                 reference_all_values=reference_all_values,
             ):
-                identify_integrity_culprits(
-                    delta_by_name, alpha, base_expressions, stage, reference_all_values,
-                )
-                continue
-
-            candidate = measure(target_dims)
-            if np.isnan(candidate).any():
-                continue
-            candidate_score = current_score(candidate)
-            if score_is_better(candidate_score, baseline_score):
-                if best_score is None or score_is_better(candidate_score, best_score):
-                    best_candidate = candidate
-                    best_alpha = alpha
-                    best_score = candidate_score
-
-        if best_candidate is None:
-            restore_expressions(base_expressions)
-            rebuild(app, part, drawing)
+                end_transaction(final_transaction, commit=False)
+                restore_expressions(base_expressions)
+                rebuild(app, part, drawing)
+                return False, None, None, None
+            
+            # Фиксируем успешное изменение
+            end_transaction(final_transaction, commit=True)
+            return True, measure(target_dims), best_alpha, best_score
+            
+        except Exception as e:
+            end_transaction(final_transaction, commit=False)
+            logging.error("Ошибка при применении лучшего шага: %s", e)
             return False, None, None, None
-
-        restore_expressions(base_expressions)
-        rebuild(app, part, drawing)
-        for name in active_names:
-            record = parameter_by_name(name)
-            if record is None:
-                continue
-            set_param_mm(
-                record,
-                param_mm(record) + float(np.clip(best_alpha * delta_by_name[name], -max_step_mm, max_step_mm)),
-            )
-        rebuild(app, part, drawing)
-        if not check_integrity(
-            f"{stage}, финальное применение alpha={best_alpha:g}",
-            reference_all_values=reference_all_values,
-        ):
-            restore_expressions(base_expressions)
-            rebuild(app, part, drawing)
-            return False, None, None, None
-        return True, measure(target_dims), best_alpha, best_score
 
     for iteration in range(max_iter):
         current = measure(target_dims)
@@ -1287,34 +1408,52 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
         jacobian = np.zeros((len(targets), len(parameters)))
         jacobian_reference_all = measure(dimension_records)
         column_by_name = {record["name"]: index for index, record in enumerate(parameters)}
+        
         for name in list(column_by_name):
             if not is_variation_allowed(name):
                 continue
+            
             column_valid = False
             for attempt, perturbation in enumerate((eps_mm, eps_mm * 0.5, eps_mm * 0.25)):
                 record = parameter_by_name(name)
                 if record is None:
                     break
+                
                 old_expression = text(get(record["param"], "Expression"))
+                transaction = start_transaction(f"Возмущение {name} eps={perturbation}")
+                
                 try:
                     record["iteration_expression"] = old_expression
                     set_param_mm(record, param_mm(record) + perturbation)
                     rebuild(app, part, drawing)
+                    
                     if not check_integrity(
                         f"возмущение параметра {name}, eps={perturbation:g}",
                         suspect_param=name,
                         reference_all_values=jacobian_reference_all,
                     ):
+                        # Откатываем возмущение
+                        end_transaction(transaction, commit=False)
                         if attempt == 2:
                             ban_parameter(name, "не удалось построить чувствительность даже с малым шагом")
                         continue
+                    
                     perturbed = measure(target_dims)
+                    
+                    # Откатываем возмущение после измерения
+                    end_transaction(transaction, commit=False)
+                    
                     if not np.isnan(perturbed).any():
                         column = parameter_column(name)
                         if column is not None:
                             jacobian[:, column] = (perturbed - current) / perturbation
                         column_valid = True
                         break
+                        
+                except Exception as e:
+                    end_transaction(transaction, commit=False)
+                    logging.error("Ошибка при возмущении %s: %s", name, e)
+                    break
                 finally:
                     record = parameter_by_name(name)
                     if record is None:
@@ -1324,6 +1463,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                         rebuild(app, part, drawing)
                     except Exception:
                         pass
+                        
             if not column_valid:
                 logging.info("Столбец Якоби для %s пропущен из-за нестабильности модели", name)
 
@@ -1335,6 +1475,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
         ]
         accepted_direct_names = set()
         direct_reference_all = measure(dimension_records)
+        
         for pair in direct_pairs:
             record = parameters[pair["column"]]
             if record["name"] in accepted_direct_names:
@@ -1355,29 +1496,47 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             expressions_before = [text(get(item["param"], "Expression")) for item in parameters]
             current_before = current.copy()
             direct_applied = False
+            
             for step_scale in (1.0, 0.5, 0.25):
-                for item, expression in zip(parameters, expressions_before):
-                    try:
-                        item["param"].Expression = expression
-                    except Exception:
-                        pass
-                rebuild(app, part, drawing)
-                set_param_mm(record, param_mm(record) + float(step * step_scale))
-                rebuild(app, part, drawing)
-                if check_integrity(
-                    f"прямая пара {record['name']}, итерация {iteration + 1}, scale={step_scale:g}",
-                    suspect_param=record["name"],
-                    reference_all_values=direct_reference_all,
-                ):
-                    direct_applied = True
-                    break
+                transaction = start_transaction(f"Прямая пара {record['name']} scale={step_scale}")
+                try:
+                    for item, expression in zip(parameters, expressions_before):
+                        try:
+                            item["param"].Expression = expression
+                        except Exception:
+                            pass
+                    rebuild(app, part, drawing)
+                    set_param_mm(record, param_mm(record) + float(step * step_scale))
+                    rebuild(app, part, drawing)
+                    
+                    if check_integrity(
+                        f"прямая пара {record['name']}, итерация {iteration + 1}, scale={step_scale:g}",
+                        suspect_param=record["name"],
+                        reference_all_values=direct_reference_all,
+                    ):
+                        direct_applied = True
+                        end_transaction(transaction, commit=True)
+                        break
+                    else:
+                        end_transaction(transaction, commit=False)
+                except Exception as e:
+                    end_transaction(transaction, commit=False)
+                    logging.error("Ошибка при применении прямой пары %s: %s", record['name'], e)
+            
             if not direct_applied:
-                for item, expression in zip(parameters, expressions_before):
-                    try:
-                        item["param"].Expression = expression
-                    except Exception:
-                        pass
-                rebuild(app, part, drawing)
+                # Восстанавливаем исходное состояние
+                restore_transaction = start_transaction(f"Восстановление после неудачной прямой пары {record['name']}")
+                try:
+                    for item, expression in zip(parameters, expressions_before):
+                        try:
+                            item["param"].Expression = expression
+                        except Exception:
+                            pass
+                    rebuild(app, part, drawing)
+                    end_transaction(restore_transaction, commit=True)
+                except Exception as e:
+                    end_transaction(restore_transaction, commit=False)
+                    logging.error("Ошибка при восстановлении: %s", e)
                 logging.info("Прямая пара отклонена: %s, модель нестабильна", record["name"])
                 continue
 
@@ -1405,12 +1564,19 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                     candidate_score[0], len(targets),
                 )
             else:
-                for item, expression in zip(parameters, expressions_before):
-                    try:
-                        item["param"].Expression = expression
-                    except Exception:
-                        pass
-                rebuild(app, part, drawing)
+                # Откатываем непринятую прямую пару
+                rollback_transaction = start_transaction(f"Откат прямой пары {record['name']}")
+                try:
+                    for item, expression in zip(parameters, expressions_before):
+                        try:
+                            item["param"].Expression = expression
+                        except Exception:
+                            pass
+                    rebuild(app, part, drawing)
+                    end_transaction(rollback_transaction, commit=True)
+                except Exception as e:
+                    end_transaction(rollback_transaction, commit=False)
+                    logging.error("Ошибка при откате прямой пары: %s", e)
                 logging.info(
                     "Прямая пара отклонена: %s, улучшение=%s, изменение остальных=%.6f мм",
                     record["name"], target_improved, other_impact,
@@ -1448,12 +1614,19 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                 "Параметры без влияния на целевые размеры зафиксированы: %s",
                 ", ".join(newly_fixed),
             )
-            for record in parameters:
-                if record["name"] in fixed_parameter_names:
-                    expression = initial_parameter_expressions.get(record["name"])
-                    if expression:
-                        record["param"].Expression = expression
-            rebuild(app, part, drawing)
+            fix_transaction = start_transaction("Фиксация неактивных параметров")
+            try:
+                for record in parameters:
+                    if record["name"] in fixed_parameter_names:
+                        expression = initial_parameter_expressions.get(record["name"])
+                        if expression:
+                            record["param"].Expression = expression
+                rebuild(app, part, drawing)
+                end_transaction(fix_transaction, commit=True)
+            except Exception as e:
+                end_transaction(fix_transaction, commit=False)
+                logging.error("Ошибка при фиксации параметров: %s", e)
+            
             current = measure(target_dims)
             residual = target_values - current
             jacobian[:, inactive_columns] = 0.0
@@ -1582,6 +1755,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             log_iteration_table(iteration + 1, candidate)
         for record in parameters:
             record.pop("iteration_expression", None)
+            
     return finish(measure(target_dims))
 
 
