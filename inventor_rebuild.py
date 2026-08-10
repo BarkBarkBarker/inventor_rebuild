@@ -528,51 +528,91 @@ def drawing_dimensions(drawing: Any) -> list[dict[str, Any]]:
     return result
 
 
-def validate_drawing_dimensions(dimensions: Sequence[dict[str, Any]], previous_values: np.ndarray | None = None) -> list[str]:
-    """Return descriptions of dimensions that are no longer model-attached or have broken values.
-    
-    Checks both the Attached flag and detects when dimension values become zero or 
-    change unrealistically (indicating loss of association with correct geometry).
-    """
-    broken = []
+def validate_measured_dimensions(
+    dimensions: Sequence[dict[str, Any]],
+    current_values: np.ndarray,
+    *,
+    initial_values: np.ndarray | None = None,
+    reference_values: np.ndarray | None = None,
+    zero_tolerance: float = 1e-6,
+    min_significant_mm: float = 0.02,
+    collapse_ratio: float = 0.08,
+    jump_relative: float = 0.85,
+    jump_absolute_mm: float = 5.0,
+) -> list[str]:
+    """Detect detached dimensions and broken values using freshly measured sizes."""
+    broken: list[str] = []
     for index, record in enumerate(dimensions):
-        initial = record.get("attached_initial")
-        current = get(record["dim"], "Attached", None)
-        if initial is True and current is False:
-            broken.append(
-                f"#{index} {record.get('text', '')!r} on {record.get('sheet', '')}"
-            )
+        if index >= len(current_values):
+            break
+        label = (
+            f"#{index} {record.get('text', '')!r} on {record.get('sheet', '')}"
+        )
+        attached_initial = record.get("attached_initial")
+        attached_current = get(record["dim"], "Attached", None)
+        if attached_initial is True and attached_current is False:
+            broken.append(label)
             continue
-        
-        # Check for sudden zero values or unrealistic jumps - this catches cases where
-        # dimension appears attached but has jumped to wrong geometry (e.g., value becomes 0)
-        current_value = record.get("value_mm")
-        if current_value is not None and previous_values is not None:
-            prev_value = previous_values[index] if index < len(previous_values) else None
-            if prev_value is not None:
-                # Detect sudden drop to zero (or near-zero) from a non-zero value
-                # This is the main symptom: dimension stays "black" (attached) but value collapses
-                if abs(prev_value) > 1e-6 and abs(current_value) < 1e-6:
-                    broken.append(
-                        f"#{index} {record.get('text', '')!r} on {record.get('sheet', '')} "
-                        f"(значение схлопнулось в ноль: {prev_value:.6g} -> {current_value:.6g})"
-                    )
-                    continue
-                
-                # Detect suspicious changes to round numbers that indicate geometry switch
-                # Heuristic: large relative change + new value is a "nice" round number
-                if abs(prev_value) > 1e-3:
-                    relative_change = abs(current_value - prev_value) / abs(prev_value)
-                    # Flag if >80% change AND new value is suspiciously round
-                    if relative_change > 0.8:
-                        # Common round values that often indicate default/zero state
-                        round_values = {0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 10.0, 20.0, 50.0}
-                        if any(abs(current_value - rv) < 1e-9 for rv in round_values):
-                            broken.append(
-                                f"#{index} {record.get('text', '')!r} on {record.get('sheet', '')} "
-                                f"(подозрительное изменение: {prev_value:.6g} -> {current_value:.6g})"
-                            )
+
+        try:
+            current = float(current_values[index])
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(current):
+            broken.append(f"{label} (некорректное значение: {current_values[index]!r})")
+            continue
+
+        initial = (
+            float(initial_values[index])
+            if initial_values is not None and index < len(initial_values)
+            else None
+        )
+        reference = (
+            float(reference_values[index])
+            if reference_values is not None and index < len(reference_values)
+            else None
+        )
+
+        for source_name, baseline in (("исходное", initial), ("эталонное", reference)):
+            if baseline is None or abs(baseline) <= min_significant_mm:
+                continue
+            if abs(current) <= zero_tolerance:
+                broken.append(
+                    f"{label} (схлопнулось в ноль: {source_name} {baseline:.6g} -> {current:.6g})"
+                )
+                break
+            if abs(current) < collapse_ratio * abs(baseline):
+                broken.append(
+                    f"{label} (резкое схлопывание: {source_name} {baseline:.6g} -> {current:.6g})"
+                )
+                break
+            delta = abs(current - baseline)
+            if (
+                delta > max(jump_absolute_mm, jump_relative * abs(baseline))
+                and abs(current) < collapse_ratio * abs(baseline)
+            ):
+                broken.append(
+                    f"{label} (резкий скачок: {source_name} {baseline:.6g} -> {current:.6g})"
+                )
+                break
     return broken
+
+
+def validate_drawing_dimensions(
+    dimensions: Sequence[dict[str, Any]],
+    current_values: np.ndarray | None = None,
+    previous_values: np.ndarray | None = None,
+    initial_values: np.ndarray | None = None,
+) -> list[str]:
+    """Backward-compatible wrapper around :func:`validate_measured_dimensions`."""
+    if current_values is None:
+        current_values = measure(dimensions)
+    return validate_measured_dimensions(
+        dimensions,
+        current_values,
+        initial_values=initial_values,
+        reference_values=previous_values,
+    )
 
 
 def normalize_dimension_text(value: Any) -> str:
@@ -952,7 +992,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             )
 
     def refresh_after_rollback() -> None:
-        nonlocal part, drawing, parameters, dimension_records
+        nonlocal part, drawing, parameters, dimension_records, last_good_all_values
         if output_part is None or output_drawing is None or original_part is None:
             return
         part, drawing = reopen_clean_documents(
@@ -970,6 +1010,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
         dimension_records = refreshed_dimensions
         parameters = all_part_parameters(part, dimension_records)
         rebuild(app, part, drawing)
+        last_good_all_values = measure(dimension_records)
 
     def parameter_by_name(name: str) -> dict[str, Any] | None:
         for record in parameters:
@@ -999,6 +1040,8 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
     base = measure(target_dims)
     if np.isnan(base).any():
         raise RuntimeError("Не удалось измерить все размеры чертежа")
+    initial_all_values = measure(dimension_records)
+    last_good_all_values = initial_all_values.copy()
     direct_parameter_by_row: dict[int, dict[str, Any]] = {}
 
     def current_score(values: np.ndarray) -> tuple[int, float, float]:
@@ -1041,12 +1084,27 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
         return bool(np.all(values >= target_min_values - tolerance_mm)
                     and np.all(values <= target_max_values + tolerance_mm))
 
-    def check_integrity(stage: str, suspect_param: str | None = None, previous_values: np.ndarray | None = None) -> bool:
+    def dimension_integrity_issues(
+    reference_all_values: np.ndarray | None = None,
+    ) -> list[str]:
+        current_all_values = measure(dimension_records)
+        return validate_measured_dimensions(
+            dimension_records,
+            current_all_values,
+            initial_values=initial_all_values,
+            reference_values=last_good_all_values if reference_all_values is None else reference_all_values,
+        )
+
+    def check_integrity(
+        stage: str,
+        suspect_param: str | None = None,
+        reference_all_values: np.ndarray | None = None,
+    ) -> bool:
         if output_part is None or output_drawing is None or original_part is None:
             return True
-        broken = validate_drawing_dimensions(dimension_records, previous_values)
+        broken = dimension_integrity_issues(reference_all_values)
         if broken:
-            logging.error("Размеры отсоединились на этапе %s: %s", stage, "; ".join(broken))
+            logging.error("Нарушена целостность размеров на этапе %s: %s", stage, "; ".join(broken))
             record_integrity_failure(
                 suspect_param,
                 f"модель ломается при изменении ({stage})",
@@ -1056,6 +1114,23 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                 "Состояние откатано; расчёт матрицы продолжается со следующего параметра"
             )
             return False
+        return True
+
+    def validate_and_save_checkpoint(stage: str) -> bool:
+        """Persist only states where all monitored drawing dimensions remain healthy."""
+        nonlocal last_good_all_values
+        if output_part is None or output_drawing is None:
+            return True
+        broken = dimension_integrity_issues(last_good_all_values)
+        if broken:
+            logging.error(
+                "Контрольная точка не сохранена (%s): %s",
+                stage, "; ".join(broken),
+            )
+            refresh_after_rollback()
+            return False
+        save_checkpoint()
+        last_good_all_values = measure(dimension_records)
         return True
 
     def restore_expressions(expressions_by_name: dict[str, str]) -> None:
@@ -1073,7 +1148,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
         alpha: float,
         base_expressions: dict[str, str],
         stage: str,
-        previous_values: np.ndarray | None = None,
+        reference_all_values: np.ndarray | None = None,
     ) -> list[str]:
         """When a multi-parameter step breaks the model, find unstable parameters."""
         culprits: list[str] = []
@@ -1097,7 +1172,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                 param_mm(record) + float(np.clip(alpha * step, -max_step_mm, max_step_mm)),
             )
             rebuild(app, part, drawing)
-            broken = validate_drawing_dimensions(dimension_records, previous_values)
+            broken = dimension_integrity_issues(reference_all_values)
             if broken:
                 record_integrity_failure(
                     name,
@@ -1115,6 +1190,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
         baseline_values: np.ndarray,
         stage: str,
         active_names: Sequence[str] | None = None,
+        reference_all_values: np.ndarray | None = None,
     ) -> tuple[bool, np.ndarray | None, float | None, tuple[int, float, float] | None]:
         """Apply a candidate parameter step and accept it by lexicographic score."""
         if active_names is None:
@@ -1124,6 +1200,9 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             ]
         if not active_names:
             return False, None, None, None
+
+        if reference_all_values is None:
+            reference_all_values = measure(dimension_records)
 
         baseline_score = current_score(baseline_values)
         base_expressions = current_expressions_by_name()
@@ -1143,8 +1222,13 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                     param_mm(record) + float(np.clip(alpha * delta_by_name[name], -max_step_mm, max_step_mm)),
                 )
             rebuild(app, part, drawing)
-            if not check_integrity(f"{stage}, alpha={alpha:g}", previous_values=baseline_values):
-                identify_integrity_culprits(delta_by_name, alpha, base_expressions, stage, baseline_values)
+            if not check_integrity(
+                f"{stage}, alpha={alpha:g}",
+                reference_all_values=reference_all_values,
+            ):
+                identify_integrity_culprits(
+                    delta_by_name, alpha, base_expressions, stage, reference_all_values,
+                )
                 continue
 
             candidate = measure(target_dims)
@@ -1173,6 +1257,13 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                 param_mm(record) + float(np.clip(best_alpha * delta_by_name[name], -max_step_mm, max_step_mm)),
             )
         rebuild(app, part, drawing)
+        if not check_integrity(
+            f"{stage}, финальное применение alpha={best_alpha:g}",
+            reference_all_values=reference_all_values,
+        ):
+            restore_expressions(base_expressions)
+            rebuild(app, part, drawing)
+            return False, None, None, None
         return True, measure(target_dims), best_alpha, best_score
 
     for iteration in range(max_iter):
@@ -1182,7 +1273,19 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
         if all_targets_in_range(current):
             return finish(current)
 
+        iteration_broken = dimension_integrity_issues(last_good_all_values)
+        if iteration_broken:
+            logging.error(
+                "В начале итерации %s обнаружено повреждение размеров: %s",
+                iteration + 1, "; ".join(iteration_broken),
+            )
+            refresh_after_rollback()
+            current = measure(target_dims)
+            residual = target_values - current
+            continue
+
         jacobian = np.zeros((len(targets), len(parameters)))
+        jacobian_reference_all = measure(dimension_records)
         column_by_name = {record["name"]: index for index, record in enumerate(parameters)}
         for name in list(column_by_name):
             if not is_variation_allowed(name):
@@ -1200,7 +1303,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                     if not check_integrity(
                         f"возмущение параметра {name}, eps={perturbation:g}",
                         suspect_param=name,
-                        previous_values=current,
+                        reference_all_values=jacobian_reference_all,
                     ):
                         if attempt == 2:
                             ban_parameter(name, "не удалось построить чувствительность даже с малым шагом")
@@ -1231,6 +1334,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             and is_variation_allowed(parameters[pair["column"]]["name"])
         ]
         accepted_direct_names = set()
+        direct_reference_all = measure(dimension_records)
         for pair in direct_pairs:
             record = parameters[pair["column"]]
             if record["name"] in accepted_direct_names:
@@ -1263,7 +1367,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                 if check_integrity(
                     f"прямая пара {record['name']}, итерация {iteration + 1}, scale={step_scale:g}",
                     suspect_param=record["name"],
-                    previous_values=current,
+                    reference_all_values=direct_reference_all,
                 ):
                     direct_applied = True
                     break
@@ -1320,7 +1424,9 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             )
             if all_targets_in_range(current):
                 return finish(current)
-            save_checkpoint()
+            if not validate_and_save_checkpoint(f"прямые пары, итерация {iteration + 1}"):
+                current = measure(target_dims)
+                residual = target_values - current
             continue
 
         inactive_columns = [
@@ -1363,6 +1469,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             return finish(current)
 
         baseline_values = current.copy()
+        baseline_all_values = measure(dimension_records)
         baseline_score = current_score(baseline_values)
         accepted = False
         accepted_alpha = None
@@ -1401,6 +1508,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                 baseline_values,
                 stage=f"локальный блок {block_index}, итерация {iteration + 1}",
                 active_names=block_names,
+                reference_all_values=baseline_all_values,
             )
             if block_accepted and block_candidate is not None and block_score is not None:
                 previous_score = baseline_score
@@ -1421,9 +1529,12 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                     previous_score[1], new_score[1],
                 )
                 if all_targets_in_range(current):
-                    save_checkpoint()
-                    log_iteration_table(iteration + 1, current)
-                    return finish(current)
+                    if validate_and_save_checkpoint(
+                        f"локальный блок {block_index}, итерация {iteration + 1}",
+                    ):
+                        log_iteration_table(iteration + 1, current)
+                        return finish(current)
+                    continue
 
         if not accepted:
             reduced_jacobian = jacobian[:, active_columns]
@@ -1439,6 +1550,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                     delta_by_name,
                     baseline_values,
                     stage=f"глобальная итерация {iteration + 1}",
+                    reference_all_values=baseline_all_values,
                 )
                 if global_accepted and global_candidate is not None and global_score is not None:
                     accepted = True
@@ -1464,7 +1576,8 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             iteration_start_score[1],
             new_score[1] if new_score else iteration_start_score[1],
         )
-        save_checkpoint()
+        if not validate_and_save_checkpoint(f"итерация {iteration + 1}"):
+            continue
         if candidate is not None:
             log_iteration_table(iteration + 1, candidate)
         for record in parameters:
