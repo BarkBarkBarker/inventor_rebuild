@@ -27,7 +27,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Sequence
-
+import pythoncom
+import win32com.client
 import numpy as np
 
 
@@ -50,6 +51,27 @@ class Change:
     new_min_mm: float | None = None
     new_max_mm: float | None = None
     unit: str = "mm"
+    view_name: str = "" 
+    has_explicit_range: bool = True  
+
+
+def com_get_prop(obj: Any, name: str) -> Any:
+    """Надёжное получение свойства COM-объекта (работает с late binding)."""
+    # Обычный getattr
+    try:
+        val = getattr(obj, name)
+        if val is not None:
+            return val
+    except Exception:
+        pass
+    # Через Invoke
+    try:
+        oleobj = obj._oleobj_
+        dispid = oleobj.GetIDsOfNames(name)
+        return oleobj.Invoke(dispid, 0, pythoncom.DISPATCH_PROPERTYGET, 1)
+    except Exception:
+        pass
+    return None
 
 
 def text(value: Any) -> str:
@@ -73,10 +95,21 @@ def parse_mm(value: Any, average_range: bool = False) -> float | None:
         return None
     if re.match(r"^\s*r(?:a|а)\s*[-+]?\d", s, re.I):
         return None
-    if re.search(r"(?:°|deg|рад|rad)", s, re.I):
+    if re.search(r"(?:°|deg|рад|rad|´|′)", s, re.I):
         return None
+    
+    # Обработка префикса количества: 4Ø7, 2R0.5, 8R0.2
+    s = re.sub(r"^\s*(\d+)\s*(?=[ØOОoRr])", "", s)
+    
+    # R1, R0.5 — убираем префикс R для получения числа
     if re.match(r"^\s*r(?:a|а)?\s*[-+]?\d", s, re.I):
         s = re.sub(r"^\s*r(?:a|а)?\s*", "", s, flags=re.I)
+    
+    # Фаски: 0,5x45° → берём первое число (0.5)
+    chamfer_match = re.match(r"^\s*(\d+(?:[.,]\d+)?)\s*[x×х]\s*45", s, re.I)
+    if chamfer_match:
+        return float(chamfer_match.group(1).replace(",", "."))
+    
     s = s.replace(",", ".")
     numbers = re.findall(r"[-+]?(?:\d+(?:\.\d+)?|\.\d+)", s)
     if not numbers:
@@ -91,16 +124,32 @@ def parse_mm(value: Any, average_range: bool = False) -> float | None:
 
 def parse_angle_deg(value: Any) -> float | None:
     s = text(value).replace(",", ".")
-    if not s or not re.search(r"(?:°|deg|рад|rad)", s, re.I):
+    if not s:
         return None
-    match = re.search(r"[-+]?(?:\d+(?:\.\d+)?|\.\d+)", s)
-    if not match:
+    # Расширено: ´, ', ′ тоже маркеры угловых значений
+    if not re.search(r"(?:°|deg|рад|rad|´|′|\d\s*[''])", s, re.I):
         return None
-    degrees = float(match.group(0))
-    minute_match = re.search(r"°\s*(\d+(?:\.\d+)?)\s*['′]", s)
-    if minute_match:
-        degrees += float(minute_match.group(1)) / 60.0
-    return degrees
+    
+    # Формат: 0°42' или 4°40' или 91°45'
+    deg_min_match = re.search(
+        r"(\d+(?:\.\d+)?)\s*°\s*(\d+(?:\.\d+)?)?\s*['′´]?", s
+    )
+    if deg_min_match:
+        degrees = float(deg_min_match.group(1))
+        minutes = float(deg_min_match.group(2)) if deg_min_match.group(2) else 0.0
+        return degrees + minutes / 60.0
+    
+    # Формат: только минуты — 48´, 30', 23′
+    min_only = re.search(r"^(\d+(?:\.\d+)?)\s*['′´]$", s.strip())
+    if min_only:
+        return float(min_only.group(1)) / 60.0
+    
+    # Формат: только градусы — 45°, 2°
+    deg_only = re.search(r"(\d+(?:\.\d+)?)\s*°", s)
+    if deg_only:
+        return float(deg_only.group(1))
+    
+    return None
 
 
 def parse_measurement_range(value: Any, unit: str = "mm") -> tuple[float, float, float] | None:
@@ -144,7 +193,7 @@ def _find_column(headers: Sequence[str], names: set[str]) -> int | None:
     return None
 
 
-def parse_rows(rows: Iterable[Sequence[Any]]) -> list[Change]:
+def parse_rows(rows: Iterable[Sequence[Any]], default_range_mm: float = 0.0) -> list[Change]:
     rows = [list(row) for row in rows]
     for header_row, headers in enumerate(rows[:20]):
         old_col = _find_column(headers, {
@@ -157,6 +206,11 @@ def parse_rows(rows: Iterable[Sequence[Any]]) -> list[Change]:
             "факт. размер xсред", "факт размер xсред", "факт. размер сред",
             "фактический размер", "факт размер",
         })
+        # Колонка вида (может отсутствовать — обратная совместимость)
+        view_col = _find_column(headers, {
+            "вид", "распол.", "расположение", "view", "разрез", "сечение",
+        })
+
         if old_col is None or new_col is None:
             continue
 
@@ -164,20 +218,46 @@ def parse_rows(rows: Iterable[Sequence[Any]]) -> list[Change]:
         for row_no, row in enumerate(rows[header_row + 1:], header_row + 2):
             old_raw = row[old_col] if old_col < len(row) else None
             new_raw = row[new_col] if new_col < len(row) else None
+            view_raw = row[view_col] if view_col is not None and view_col < len(row) else None
+            view_name = text(view_raw) if view_raw else ""
+
             unit = "deg" if parse_angle_deg(old_raw) is not None else "mm"
             old = parse_angle_deg(old_raw) if unit == "deg" else parse_mm(old_raw)
             measured_range = parse_measurement_range(new_raw, unit)
             new = measured_range[1] if measured_range else parse_mm(new_raw, average_range=True)
+
             if old is None and new is None:
                 continue
             if old is None or new is None:
+                continue
                 raise ValueError(f"Строка {row_no}: нужны оба значения old/new")
+
+
+            # Определяем, был ли явный диапазон в таблице
+            new_text = text(new_raw)
+            has_explicit_range = bool(re.search(r"\.\.\.|…|±", new_text))
+
+            if measured_range:
+                new_min, new_max = measured_range[0], measured_range[2]
+            else:
+                new_min, new_max = new, new
+
+            # Если диапазона нет — создаём искусственный ± default_range_mm
+            if not has_explicit_range and default_range_mm > 0:
+                new_min = new - default_range_mm
+                new_max = new + default_range_mm
+
             changes.append(Change(
-                old, new, row_no, old_text=text(old_raw), new_text=text(new_raw),
-                new_min_mm=measured_range[0] if measured_range else new,
-                new_max_mm=measured_range[2] if measured_range else new,
+                old, new, row_no,
+                old_text=text(old_raw),
+                new_text=new_text,
+                new_min_mm=new_min,
+                new_max_mm=new_max,
                 unit=unit,
+                view_name=view_name,
+                has_explicit_range=has_explicit_range,
             ))
+
         if not changes:
             raise ValueError("Таблица содержит заголовки old/new, но не содержит строк изменений")
         return changes
@@ -188,17 +268,26 @@ def parse_rows(rows: Iterable[Sequence[Any]]) -> list[Change]:
     )
 
 
-def parse_excel(path: Path, sheet: str | None = None) -> list[Change]:
+def load_changes(path: Path, sheet: str | None = None, default_range_mm: float = 0.0) -> list[Change]:
+    suffix = path.suffix.lower()
+    if suffix == ".xlsx":
+        return parse_excel(path, sheet, default_range_mm)
+    if suffix in {".csv", ".txt"}:
+        return parse_csv(path, default_range_mm)
+    raise ValueError(f"Неподдерживаемый формат таблицы: {path.suffix}")
+
+
+def parse_excel(path: Path, sheet: str | None = None, default_range_mm: float = 0.0) -> list[Change]:
     try:
         import openpyxl
     except ImportError as exc:
         raise RuntimeError("Для чтения .xlsx установите openpyxl") from exc
     wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
     ws = wb[sheet] if sheet else wb[wb.sheetnames[0]]
-    return parse_rows(ws.iter_rows(values_only=True))
+    return parse_rows(ws.iter_rows(values_only=True), default_range_mm)
 
 
-def parse_csv(path: Path) -> list[Change]:
+def parse_csv(path: Path, default_range_mm: float = 0.0) -> list[Change]:
     with path.open("r", encoding="utf-8-sig", newline="") as f:
         sample = f.read(8192)
         f.seek(0)
@@ -206,16 +295,7 @@ def parse_csv(path: Path) -> list[Change]:
             dialect = csv.Sniffer().sniff(sample, delimiters=",;")
         except csv.Error:
             dialect = csv.excel
-        return parse_rows(csv.reader(f, dialect))
-
-
-def load_changes(path: Path, sheet: str | None = None) -> list[Change]:
-    suffix = path.suffix.lower()
-    if suffix == ".xlsx":
-        return parse_excel(path, sheet)
-    if suffix in {".csv", ".txt"}:
-        return parse_csv(path)
-    raise ValueError(f"Неподдерживаемый формат таблицы: {path.suffix}")
+        return parse_rows(csv.reader(f, dialect), default_range_mm)
 
 
 def first_file(folder: Path, pattern: str) -> Path | None:
@@ -331,6 +411,10 @@ def apply_final_drawing_tolerances(
 
     applied = 0
     for target, nominal in zip(targets, final_values):
+        # Пропускаем искусственные диапазоны (созданные из EPS_MM)
+        if not target.get("has_explicit_range", True):
+            continue
+
         low = float(target.get("target_min_mm", target["target_mm"]))
         high = float(target.get("target_max_mm", target["target_mm"]))
         if abs(high - low) < 1e-12:
@@ -351,12 +435,44 @@ def apply_final_drawing_tolerances(
 
 
 def text_tolerance_mm(value: Any) -> tuple[float, float]:
-    """Extract a simple ± tolerance from an Excel nominal cell."""
-    s = text(value).replace(",", ".")
+    """Extract (lower_abs, upper_abs) tolerance from an Excel nominal cell.
+
+    Поддерживает:
+      ±0,3       → (0.3, 0.3)
+      -0,5+0,7   → (0.5, 0.7)
+      +0,7-0,5   → (0.5, 0.7)
+      70+0,7     → (0.0, 0.7)
+      3-0,2      → (0.2, 0.0)
+    """
+    s = text(value).replace(",", ".").replace("−", "-")
+
+    # ±X
     match = re.search(r"±\s*(\d+(?:\.\d+)?)", s)
     if match:
         amount = float(match.group(1))
         return round(amount, 6), round(amount, 6)
+
+    # -X+Y, +Y-X, +X, -X (односторонние)
+    # Ищем паттерн после номинала
+    # Убираем префиксы: Ø, R, число×
+    cleaned = re.sub(r"^\s*\d+\s*[×x]?\s*", "", s)  # 4Ø7...
+    cleaned = re.sub(r"^\s*[ØOОoR]\s*", "", cleaned)
+    cleaned = re.sub(r"\*\*", "", cleaned)
+
+    # Два отклонения: -0,5+0,7 или +0,7-0,5
+    two_dev = re.findall(r"([-+]\s*\d+(?:\.\d+)?)", cleaned)
+    if len(two_dev) >= 2:
+        vals = [float(v.replace(" ", "")) for v in two_dev[:2]]
+        lower = abs(min(vals))
+        upper = abs(max(vals))
+        return round(lower, 6), round(upper, 6)
+    if len(two_dev) == 1:
+        v = float(two_dev[0].replace(" ", ""))
+        if v < 0:
+            return round(abs(v), 6), 0.0
+        else:
+            return 0.0, round(v, 6)
+
     return 0.0, 0.0
 
 
@@ -373,9 +489,52 @@ def connect_inventor(visible: bool):
     return app
 
 
+def connect_inventor_ensure(visible: bool):
+    import pythoncom
+    import win32com.client
+    pythoncom.CoInitialize()
+    try:
+        app = win32com.client.gencache.EnsureDispatch("Inventor.Application")
+    except Exception:
+        app = win32com.client.Dispatch("Inventor.Application")
+    app.Visible = visible
+    try:
+        app.SilentOperation = True
+    except Exception:
+        pass
+    return app
+
+
 def open_part_and_drawing(app, part_path: Path, drawing_path: Path):
+    import win32com.client
     part = app.Documents.Open(str(part_path), True)
     drawing = app.Documents.Open(str(drawing_path), True)
+    
+    # Приводим к конкретным типам
+    try:
+        drawing = win32com.client.CastTo(drawing, "DrawingDocument")
+    except Exception:
+        pass
+    try:
+        part = win32com.client.CastTo(part, "PartDocument")
+    except Exception:
+        pass
+    
+    return part, drawing
+    part = app.Documents.Open(str(part_path), True)
+    drawing = app.Documents.Open(str(drawing_path), True)
+    
+    # Приводим к конкретным типам документов
+    import win32com.client
+    try:
+        drawing = win32com.client.CastTo(drawing, "DrawingDocument")
+    except Exception:
+        pass
+    try:
+        part = win32com.client.CastTo(part, "PartDocument")
+    except Exception:
+        pass
+    
     return part, drawing
 
 
@@ -539,35 +698,283 @@ def set_param_mm(record: dict[str, Any], value_mm: float) -> None:
 
 def drawing_dimensions(drawing: Any) -> list[dict[str, Any]]:
     result = []
+    seen_keys: set[tuple] = set()  # Для дедупликации
+
     for sheet in iter_collection(get(drawing, "Sheets")):
-        dimensions = []
-        for name in ("DrawingDimensions", "GeneralDimensions"):
-            dimensions.extend(iter_collection(get(sheet, name)))
-        if not dimensions:
-            for view in iter_collection(get(sheet, "DrawingViews")):
-                for name in ("DrawingDimensions", "GeneralDimensions"):
-                    dimensions.extend(iter_collection(get(view, name)))
-        for dim in dimensions:
-            display = dimension_display_text(dim)
-            value = get(dim, "ModelValue", None)
-            if value is None:
-                value = get(dim, "Value", None)
-            unit = "deg" if re.search(r"deg|rad|°", display, re.I) else "mm"
+        sheet_name = text(get(sheet, "Name", "Sheet"))
+
+        all_dims = []
+        for dim_coll_name in ("DrawingDimensions", "GeneralDimensions"):
+            all_dims.extend(iter_collection(get(sheet, dim_coll_name)))
+
+        # Дедупликация по COM-идентификатору, а не по значению
+        seen_ids: set[int] = set()
+        for dim in all_dims:
             try:
-                factor = 180.0 / math.pi if unit == "deg" else 10.0
-                value_mm = float(value) * factor
-            except (TypeError, ValueError):
-                value_mm = parse_angle_deg(display) if unit == "deg" else parse_mm(display)
-            if value_mm is None:
+                dim_id = id(dim._oleobj_)
+            except Exception:
+                dim_id = id(dim)
+            if dim_id in seen_ids:
                 continue
-            result.append({"source_index": len(result),
-                           "sheet": text(get(sheet, "Name", "Sheet")),
-                           "dim": dim, "value_mm": float(value_mm), "text": display,
-                           "unit": unit,
-                           "tolerance_mm": dimension_tolerance_mm(dim),
-                           "attached_initial": get(dim, "Attached", None),
-                           "model_value": get(dim, "ModelValue", None)})
+            seen_ids.add(dim_id)
+            
+            view_name = _get_dim_view_name(dim)
+            record = _build_dim_record(dim, sheet_name, view_name)
+            if record is not None:
+                record["source_index"] = len(result)
+                result.append(record)
+
+    # Сводка
+    view_counts: dict[str, int] = {}
+    for r in result:
+        vn = r.get("view_name", "")
+        view_counts[vn] = view_counts.get(vn, 0) + 1
+    logging.info(
+        "Размеры по видам: %s",
+        "; ".join(f"{v or '(не определён)'}: {c}" for v, c in sorted(view_counts.items())),
+    )
+        # Детализация неопределённых
+    undefined = [r for r in result if not r.get("view_name")]
+    if undefined:
+        for r in undefined:
+            logging.warning(
+                "Вид не определён: %r (значение: %g %s)",
+                r["text"], r["value_mm"], "°" if r.get("unit") == "deg" else "мм",
+            )
+
     return result
+
+
+def _get_sheet_views_bounds(sheet: Any) -> list[dict]:
+    """Кэшируемый сбор границ видов листа."""
+    views_bounds = []
+    for view in iter_collection(get(sheet, "DrawingViews")):
+        vname = text(get(view, "Name", ""))
+        bounds = _get_view_bounds(view)
+        views_bounds.append({"name": vname, "bounds": bounds})
+    return views_bounds
+
+
+def _get_dim_view_name(dim: Any) -> str:
+    try:
+        dim_late = win32com.client.Dispatch(dim._oleobj_)
+    except Exception:
+        return ""
+    
+    intents = []
+    for attr in ("Intent", "IntentOne", "IntentTwo"):
+        try:
+            intent = getattr(dim_late, attr)
+            if intent is not None:
+                intents.append(intent)
+        except Exception:
+            pass
+    
+    for intent in intents:
+        try:
+            geom = intent.Geometry
+            if geom is None:
+                continue
+            parent = geom.Parent
+            if parent is None:
+                continue
+            
+            name = text(get(parent, "Name", ""))
+            if name:
+                return name
+        except Exception:
+            continue
+    
+    return ""
+
+
+def _get_dim_position(dim: Any) -> tuple[float, float] | None:
+    """Позиция текста размера на листе (см)."""
+    text_obj = com_get_prop(dim, "Text")
+    if text_obj is None:
+        return None
+
+    # Способ 1: Origin через Invoke
+    try:
+        origin = com_get_prop(text_obj, "Origin")
+        if origin is not None:
+            if callable(origin):
+                origin = origin()
+            if origin is not None:
+                return (float(origin.X), float(origin.Y))
+    except Exception:
+        pass
+
+    # Способ 2: RangeBox через Invoke
+    try:
+        rb = com_get_prop(text_obj, "RangeBox")
+        if rb is not None:
+            min_pt = com_get_prop(rb, "MinPoint")
+            max_pt = com_get_prop(rb, "MaxPoint")
+            if min_pt is not None and max_pt is not None:
+                cx = (float(com_get_prop(min_pt, "X") or 0) +
+                      float(com_get_prop(max_pt, "X") or 0)) / 2
+                cy = (float(com_get_prop(min_pt, "Y") or 0) +
+                      float(com_get_prop(max_pt, "Y") or 0)) / 2
+                return (cx, cy)
+    except Exception:
+        pass
+
+    return None
+
+
+def _get_view_bounds(view: Any) -> tuple[float, float, float, float] | None:
+    """Границы вида: (min_x, min_y, max_x, max_y)."""
+    try:
+        left = float(view.Left)
+        top = float(view.Top)
+        width = float(view.Width)
+        height = float(view.Height)
+        return (left, top - height, left + width, top)
+    except (TypeError, ValueError, AttributeError):
+        pass
+    return None
+
+
+def _find_dimension_view_by_position(dim: Any, views_bounds: list[dict]) -> str:
+    """Определить вид по позиции текста размера."""
+    pos = _get_dim_position(dim)
+    if pos is None:
+        return ""
+    x, y = pos
+
+    best_view = ""
+    best_area = float('inf')
+    for vb in views_bounds:
+        bounds = vb["bounds"]
+        if bounds is None:
+            continue
+        min_x, min_y, max_x, max_y = bounds
+        margin = 0.5  # допуск 0.5 см
+        if (min_x - margin) <= x <= (max_x + margin) and \
+           (min_y - margin) <= y <= (max_y + margin):
+            area = (max_x - min_x) * (max_y - min_y)
+            if area < best_area:
+                best_area = area
+                best_view = vb["name"]
+    return best_view
+
+
+def _build_dim_record(dim: Any, sheet_name: str, view_name: str) -> dict[str, Any] | None:
+    display = dimension_display_text(dim)
+    value = get(dim, "ModelValue", None)
+    if value is None:
+        value = get(dim, "Value", None)
+    
+    # Фаски типа "0,5х45°" — линейные размеры
+    is_chamfer = bool(re.match(r"^\s*\d+[.,]?\d*\s*[x×х]\s*45\s*°?", display, re.I))
+    
+    if is_chamfer:
+        unit = "mm"
+        # Берём первое число из текста (0,5)
+        chamfer_match = re.match(r"^\s*(\d+[.,]?\d*)\s*[x×х]", display, re.I)
+        if chamfer_match:
+            value_mm = float(chamfer_match.group(1).replace(",", "."))
+        else:
+            try:
+                value_mm = float(value) * 10.0
+            except (TypeError, ValueError):
+                return None
+    else:
+        unit = "deg" if re.search(r"deg|rad|°|´|′", display, re.I) else "mm"
+    
+    try:
+        factor = 180.0 / math.pi if unit == "deg" else 10.0
+        value_mm = float(value) * factor
+    except (TypeError, ValueError):
+        value_mm = parse_angle_deg(display) if unit == "deg" else parse_mm(display)
+    if value_mm is None:
+        return None
+    return {
+        "sheet": sheet_name,
+        "dim": dim,
+        "value_mm": float(value_mm),
+        "text": display,
+        "unit": unit,
+        "view_name": view_name,
+        "tolerance_mm": dimension_tolerance_mm(dim),
+        "attached_initial": get(dim, "Attached", None),
+        "model_value": get(dim, "ModelValue", None),
+    }
+
+
+def _find_dimension_view(dim: Any, views_info: list[dict]) -> str:
+    """Определить имя вида, к которому относится размер."""
+    # Способ 1: Parent напрямую
+    parent = get(dim, "Parent")
+    if parent is not None:
+        # Проверяем, является ли parent DrawingView
+        parent_type = text(get(parent, "Type", ""))
+        parent_name = text(get(parent, "Name", ""))
+        if parent_name and parent_name.lower() not in ("sheet", "лист"):
+            return parent_name
+    
+    # Способ 2: Intent → Geometry →所属 View (через ReferencedEntity)
+    intent = get(dim, "Intent")
+    if intent is not None:
+        geometry = get(intent, "Geometry")
+        if geometry is not None:
+            ref_entity = get(geometry, "ReferencedEntity")
+            if ref_entity is not None:
+                ref_view = get(ref_entity, "View")
+                if ref_view is not None:
+                    view_name = text(get(ref_view, "Name", ""))
+                    if view_name:
+                        return view_name
+    
+    # Способ 3: BoundingBox
+    dim_pos = None
+    # Пробуем разные способы получить позицию
+    for attr_path in (
+        lambda: get(get(dim, "Text"), "Position"),
+        lambda: get(dim, "CenterText"),
+    ):
+        try:
+            pos = attr_path()
+            if pos is not None:
+                dim_pos = pos
+                break
+        except Exception:
+            continue
+    
+    if dim_pos is not None:
+        try:
+            x = float(get(dim_pos, "X", 0))
+            y = float(get(dim_pos, "Y", 0))
+        except (TypeError, ValueError):
+            return ""
+        
+        best_view = ""
+        best_area = float('inf')
+        for vi in views_info:
+            bbox = vi["bbox"]
+            if bbox is None:
+                continue
+            try:
+                min_pt = get(bbox, "MinPoint")
+                max_pt = get(bbox, "MaxPoint")
+                if min_pt is None or max_pt is None:
+                    continue
+                min_x = float(get(min_pt, "X", 0))
+                min_y = float(get(min_pt, "Y", 0))
+                max_x = float(get(max_pt, "X", 0))
+                max_y = float(get(max_pt, "Y", 0))
+                
+                if min_x <= x <= max_x and min_y <= y <= max_y:
+                    area = (max_x - min_x) * (max_y - min_y)
+                    if area < best_area:  # Выбираем наименьший подходящий вид
+                        best_area = area
+                        best_view = vi["name"]
+            except (TypeError, ValueError):
+                continue
+        return best_view
+    
+    return ""
 
 
 def validate_measured_dimensions(
@@ -658,88 +1065,233 @@ def validate_drawing_dimensions(
 
 
 def normalize_dimension_text(value: Any) -> str:
-    """Normalize nominal dimension notation while retaining tolerances."""
     s = text(value).lower().replace("ё", "е")
     s = s.replace(",", ".").replace("−", "-")
+    s = s.replace("х", "x").replace("Х", "x")
+    # Убираем "Nместа" / "N мест" (R0,52места → R0,5)
+    s = re.sub(r"\d+\s*места?\b", "", s)
+    # Убираем префикс количества: 4Ø7 → Ø7, 2R0,5 → R0,5, 8R0,2 → R0,2
+    s = re.sub(r"^\d+\s*(?=[ØOОoRr])", "", s)
+    # Убираем n как артефакт диаметра
+    s = re.sub(r"^n\s*(\d)", r"ø\1", s)
+    # Убираем звёздочки
+    s = s.replace("*", "")
+    # Убираем "отв." и подобное
+    s = s.replace("°", "").replace("´", "").replace("′", "").replace("'", "")
+    s = re.sub(r"\d+\s*отв\.?", "", s)
     s = re.sub(r"<[^>]+>", "", s)
     s = re.sub(r"(?:\bmm\b|мм)", "", s)
     s = re.sub(r"\s+", "", s)
     return s
 
 
-def match_changes(dimensions: Sequence[dict[str, Any]], changes: Sequence[Change], tol_mm: float) -> list[dict[str, Any]]:
+def match_changes(
+    dimensions: Sequence[dict[str, Any]],
+    changes: Sequence[Change],
+    tol_mm: float,
+    auto_resolve_ambiguous: bool = False, 
+) -> tuple[list[dict[str, Any]], dict[int, str]]:
     used: set[int] = set()
-    matches = []
+    matches: list[dict[str, Any]] = []
+    statuses: dict[int, str] = {}
 
     def change_key(change: Change) -> tuple[Any, ...]:
         return (
             change.unit,
+            change.view_name,
             round(change.old_mm, 9),
             round(change.new_min_mm if change.new_min_mm is not None else change.new_mm, 9),
             round(change.new_max_mm if change.new_max_mm is not None else change.new_mm, 9),
         )
+    # Проверяем, что все виды из таблицы существуют на чертеже
+    drawing_views = {d.get("view_name", "") for d in dimensions}
+    table_views = {c.view_name for c in changes if c.view_name}
+    missing_views = table_views - {v for v in drawing_views if v}
+    for mv in sorted(missing_views):
+        # Проверяем через _views_match (А-А может соответствовать А)
+        found = any(_views_match(dv, mv) for dv in drawing_views if dv)
+        if not found:
+            logging.warning("Вид %r из таблицы не найден на чертеже", mv)
 
+    # Подсчёт одинаковых строк для каждого ключа
+    key_counts: dict[tuple, int] = {}
     for change in changes:
-        candidates = [i for i, d in enumerate(dimensions)
-                      if i not in used
-                      and d.get("unit", "mm") == change.unit
-                      and abs(d["value_mm"] - change.old_mm) <= tol_mm]
-        if len(candidates) > 1 and change.old_text:
-            requested = normalize_dimension_text(change.old_text)
-            exact = [i for i in candidates
-                     if normalize_dimension_text(dimensions[i].get("text", "")) == requested]
-            if exact:
-                candidates = exact
-        if len(candidates) > 1:
-            requested_tolerance = text_tolerance_mm(change.old_text)
-            tolerance_matches = [
-                i for i in candidates
-                if (
-                    (requested_tolerance == (0.0, 0.0)
-                     and dimensions[i].get("tolerance_mm", (0.0, 0.0)) == (0.0, 0.0))
-                    or (
-                        requested_tolerance[0] == requested_tolerance[1]
-                        and max(dimensions[i].get("tolerance_mm", (0.0, 0.0))) == requested_tolerance[0]
-                    )
-                )
+        k = change_key(change)
+        key_counts[k] = key_counts.get(k, 0) + 1
+
+    def find_candidates(change: Change, ignore_view: bool = False) -> list[int]:
+        pool = list(range(len(dimensions)))
+
+        if not ignore_view and change.view_name:
+            view_filtered = [
+                i for i in pool
+                if dimensions[i].get("view_name", "") not in ("", "Лист:1")
+                and _views_match(dimensions[i].get("view_name", ""), change.view_name)
             ]
-            if tolerance_matches:
-                candidates = tolerance_matches
-        if len(candidates) != 1:
-            identical_remaining = sum(
-                change_key(other) == change_key(change)
-                for other in changes
-            )
-            if len(candidates) > 1 and identical_remaining >= len(candidates):
-                chosen = candidates[0]
+            if view_filtered:
+                pool = view_filtered
+            else:
+                return []
+
+        # Обязательный фильтр: R/Ø в таблице ↔ R/Ø на чертеже
+        if change.old_text:
+            norm_change = normalize_dimension_text(change.old_text)
+            change_has_geo_prefix = bool(re.match(r"^[rø]", norm_change))
+            filtered_pool = []
+            for i in pool:
+                norm_dim = normalize_dimension_text(dimensions[i].get("text", ""))
+                dim_has_geo_prefix = bool(re.match(r"^[rø]", norm_dim))
+                if change_has_geo_prefix == dim_has_geo_prefix:
+                    filtered_pool.append(i)
+            if filtered_pool:
+                pool = filtered_pool
+
+        # Фильтр по номиналу
+        candidates = [
+            i for i in pool
+            if i not in used
+            and dimensions[i].get("unit", "mm") == change.unit
+            and abs(dimensions[i]["value_mm"] - change.old_mm) <= tol_mm
+        ]
+
+        # Fallback по тексту
+        if not candidates and change.old_text:
+            requested = normalize_dimension_text(change.old_text)
+            candidates = [
+                i for i in pool
+                if i not in used
+                and dimensions[i].get("unit", "mm") == change.unit
+                and normalize_dimension_text(dimensions[i].get("text", "")) == requested
+            ]
+
+        # Фильтр по допускам
+        if len(candidates) > 1:
+            requested_tol = text_tolerance_mm(change.old_text)
+            if requested_tol != (0.0, 0.0):
+                tol_matches = [
+                    i for i in candidates
+                    if _tolerances_match(dimensions[i].get("tolerance_mm", (0.0, 0.0)), requested_tol)
+                ]
+                if tol_matches:
+                    candidates = tol_matches
+
+        return candidates
+
+    def accept(change: Change, dim_index: int, status: str) -> None:
+        used.add(dim_index)
+        matches.append({"dimension_index": dim_index, "change": change})
+        statuses[change.row] = status
+
+    def is_part_of_group(change: Change) -> bool:
+        """Проверить, является ли строка частью группы одинаковых."""
+        return key_counts.get(change_key(change), 0) > 1
+
+    def resolve(change: Change, candidates: list[int], base_status: str) -> None:
+        if len(candidates) == 1:
+            status = "ambiguous" if is_part_of_group(change) else base_status
+            accept(change, candidates[0], status)
+        elif len(candidates) > 1:
+            # Неоднозначность: разрешаем если одинаковых строк >= кандидатов
+            if is_part_of_group(change) and key_counts[change_key(change)] >= len(candidates):
+                accept(change, candidates[0], "ambiguous")
                 logging.warning(
                     "Неоднозначность строки Excel %s разрешена произвольно: "
-                    "%s одинаковых строк имеют одинаковый номинал и диапазон",
-                    change.row, identical_remaining,
+                    "%s одинаковых строк (вид: %s)",
+                    change.row, key_counts[change_key(change)], change.view_name or "-",
                 )
-                used.add(chosen)
-                matches.append({"dimension_index": chosen, "change": change})
-                continue
-            details = ", ".join(dimensions[i].get("text", "") for i in candidates)
-            if candidates:
+            elif auto_resolve_ambiguous:
+                # Разрешаем произвольно
+                accept(change, candidates[0], "ambiguous")
                 logging.warning(
-                    "Пропуск строки Excel %s: размер %s (%s) невозможно однозначно "
-                    "идентифицировать на чертеже; найдено кандидатов: %s. "
-                    "Добавьте дополнительное обозначение/позицию на чертёж и в таблицу.",
-                    change.row, change.old_text or f"{change.old_mm:g} мм",
-                    change.new_text or f"цель {change.new_mm:g} мм", details,
+                    "Неоднозначность строки Excel %s разрешена произвольно (auto): "
+                    "кандидатов %s (вид: %s)",
+                    change.row, len(candidates), change.view_name or "-",
                 )
             else:
-                logging.warning(
-                    "Пропуск строки Excel %s: размер %s не найден на чертеже. "
-                    "Проверьте номинал, обозначение допуска и единицы измерения.",
-                    change.row, change.old_text or f"{change.old_mm:g} мм",
+                statuses[change.row] = "unresolved"
+                details = ", ".join(
+                    f"{dimensions[i].get('text', '')} [{dimensions[i].get('view_name', '')}]"
+                    for i in candidates
                 )
+                logging.warning(
+                    "Пропуск строки Excel %s (вид %s): размер %s; кандидаты: %s",
+                    change.row, change.view_name or "-",
+                    change.old_text or f"{change.old_mm:g}", details,
+                )
+        else:
+            statuses[change.row] = "not_found"
+            logging.warning(
+                "Пропуск строки Excel %s (вид %s): размер %s не найден на чертеже",
+                change.row, change.view_name or "-",
+                change.old_text or f"{change.old_mm:g}",
+            )
+
+    # === ПРОХОД 1: в указанных видах ===
+    unmatched: list[Change] = []
+    for change in changes:
+        candidates = find_candidates(change, ignore_view=False)
+        if candidates:
+            resolve(change, candidates, "exact_view")
+            if statuses.get(change.row) in ("unresolved", "not_found"):
+                # Не удалось — попробуем во втором проходе
+                if statuses[change.row] == "not_found":
+                    unmatched.append(change)
+                # unresolved не откладываем — кандидаты уже были
+        else:
+            unmatched.append(change)
+
+    # === ПРОХОД 2: среди всех размеров ===
+    for change in unmatched:
+        if change.row in statuses and statuses[change.row] not in ("not_found",):
             continue
-        i = candidates[0]
-        used.add(i)
-        matches.append({"dimension_index": i, "change": change})
-    return matches
+        candidates = find_candidates(change, ignore_view=True)
+        resolve(change, candidates, "fallback_sheet")
+
+    return matches, statuses
+
+
+def _views_match(drawing_view: str, table_view: str) -> bool:
+    """Сравнение имён видов чертежа и таблицы."""
+    if not table_view:
+        return True
+
+    dv = drawing_view.lower().replace("ё", "е").strip()
+    tv = table_view.lower().replace("ё", "е").strip()
+
+    if not dv:
+        return False
+
+    # Точное совпадение
+    if dv == tv:
+        return True
+
+    # Сечение "А-А" может быть "Разрез А-А", "Сечение А-А", "А-А" и т.п.
+    if tv in dv or dv in tv:
+        return True
+    
+    # Одна буква: вид "В" может быть записан как "Вид В", "View В"
+    if len(tv) <= 2:
+        if dv.startswith(tv) or dv.endswith(tv):
+            return True
+
+    return False
+
+
+def _tolerances_match(
+    drawing_tol: tuple[float, float],
+    table_tol: tuple[float, float],
+    eps: float = 0.005,
+) -> bool:
+    """Сравнение допусков. Учитывает возможный разный порядок (upper,lower) vs (lower,upper)."""
+    d1, d2 = drawing_tol
+    t1, t2 = table_tol
+    # Прямое сравнение
+    if abs(d1 - t1) <= eps and abs(d2 - t2) <= eps:
+        return True
+    # Перекрёстное сравнение (на случай разного порядка)
+    if abs(d1 - t2) <= eps and abs(d2 - t1) <= eps:
+        return True
+    return False
 
 
 def rebuild(app: Any, part: Any, drawing: Any) -> None:
@@ -1060,6 +1612,7 @@ def diagnose_coupled_dimensions(
     
     logging.info("=" * 80)
 
+
 def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], targets: list[dict[str, Any]], eps_mm: float,
           max_iter: int, tolerance_mm: float, max_step_mm: float,
           output_part: Path | None = None, output_drawing: Path | None = None,
@@ -1191,6 +1744,51 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             if record["name"] == name:
                 return index
         return None
+
+    def select_relevant_parameters(
+        parameters: list[dict[str, Any]],
+        targets: list[dict[str, Any]],
+        max_params: int = 30,
+    ) -> list[dict[str, Any]]:
+        """Отобрать параметры, вероятнее всего влияющие на целевые размеры.
+        
+        Критерии:
+        1. Прямое совпадение значения параметра с целевым размером
+        2. Близость значения параметра к значению размера на чертеже
+        3. Ограничение по количеству
+        """
+        if len(parameters) <= max_params:
+            return parameters
+        
+        target_values_set = set()
+        for t in targets:
+            target_values_set.add(round(t.get("value_mm", t["target_mm"]), 3))
+        
+        scored = []
+        for p in parameters:
+            if not is_variation_allowed(p["name"]):
+                continue
+            p_value = param_mm(p)
+            # Минимальное расстояние до любого целевого размера
+            min_dist = min(
+                abs(p_value - tv) for tv in target_values_set
+            ) if target_values_set else float('inf')
+            
+            # Бонус за прямое совпадение
+            bonus = 0.0
+            if p.get("priority_distance_mm", float('inf')) < 1e-6:
+                bonus = -100.0
+            
+            scored.append((min_dist + bonus, p))
+        
+        scored.sort(key=lambda x: x[0])
+        selected = [p for _, p in scored[:max_params]]
+        
+        logging.info(
+            "Отобрано %s/%s параметров для варьирования (остальные слишком далеки от целевых размеров)",
+            len(selected), len(parameters),
+        )
+        return selected
 
     def current_expressions_by_name() -> dict[str, str]:
         return {
@@ -2028,6 +2626,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             max_iter, current_score(final_values)[2],
         )
     return finish(final_values)
+
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
