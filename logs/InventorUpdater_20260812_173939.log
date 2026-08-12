@@ -1,0 +1,92 @@
+2026-08-12 17:39:39,141 [INFO] Лог-файл: C:\Users\buraa\Desktop\inventor_rebuild\inventor_rebuild\logs\InventorUpdater_20260812_173939.log
+Лог: C:\Users\buraa\Desktop\inventor_rebuild\inventor_rebuild\logs\InventorUpdater_20260812_173939.log
+Отчёты: C:\Users\buraa\Desktop\inventor_rebuild\inventor_rebuild\reports\20260812_173939
+Деталь: C:\Users\buraa\Desktop\inventor_rebuild\inventor_rebuild\Модели\FS-SM_DGdet_Slider_3.ipt
+Чертёж: C:\Users\buraa\Desktop\inventor_rebuild\inventor_rebuild\Модели\FS-SM_DGdet_Slider_3.idw
+Таблица: C:\Users\buraa\Desktop\inventor_rebuild\inventor_rebuild\Модели\Таблица.xlsx
+Результат: C:\Users\buraa\Desktop\inventor_rebuild\inventor_rebuild\Модели\FS-SM_DGdet_Slider_3_updated.ipt
+Прочитано изменений: 51
+  строка 5: 16.7 -> 8.405 мм
+  строка 6: 11.5 -> 5.78 мм
+  строка 7: 56.8 -> 28.415 мм
+  строка 8: 25 -> 25.05 мм
+  строка 9: 24 -> 11.94 мм
+  строка 10: 17.6 -> 8.945 мм
+  строка 11: 18 -> 9.055 мм
+  строка 12: 7 -> 3.7 мм
+  строка 13: 2 -> 2 мм
+  строка 14: 2.5 -> 2.5 мм
+  строка 15: 2.5 -> 2.5 мм
+  строка 16: 20 -> 20 °
+  строка 17: 1 -> 1 мм
+  строка 18: 3.9 -> 3.93 мм
+  строка 19: 7.4 -> 7.4 мм
+  строка 20: 6 -> 6 мм
+  строка 21: 10 -> 10 мм
+  строка 22: 45.5 -> 45.91 мм
+  строка 23: 46.6 -> 23.495 мм
+  строка 24: 54 -> 27.395 мм
+  строка 25: 12 -> 5.9 мм
+  строка 26: 9.8 -> 5.14 мм
+  строка 27: 16 -> 7.91 мм
+  строка 28: 7.8 -> 7.87 мм
+  строка 29: 0.5 -> 0.5 мм
+  строка 30: 1 -> 0.7 мм
+  строка 31: 24 -> 11.905 мм
+  строка 32: 14 -> 7.045 мм
+  строка 33: 0.5 -> 0.5 мм
+  строка 34: 1 -> 0.7 мм
+  строка 35: 5 -> 2.725 мм
+  строка 36: 4 -> 2.22 мм
+  строка 37: 2.6 -> 2.5 мм
+  строка 38: 2 -> 2 мм
+  строка 39: 1 -> 1 мм
+  строка 40: 11 -> 11 мм
+  строка 41: 1 -> 1 мм
+  строка 42: 0.5 -> 0.5 мм
+  строка 43: 1 -> 1 мм
+  строка 44: 1 -> 1 мм
+  строка 45: 2 -> 2 мм
+  строка 46: 2 -> 2 мм
+  строка 47: 15.4 -> 15.34 мм
+  строка 48: 3.6 -> 3.63 мм
+  строка 49: 7.5 -> 7.68 мм
+  строка 50: 20 -> 19.8333 °
+  строка 51: 5.5 -> 2.985 мм
+  строка 52: 0.5 -> 0.5 мм
+  строка 54: 2 -> 0.783333 °
+  строка 55: 2 -> 1.115 мм
+  строка 56: 11.9 -> 5.885 мм
+Копии подготовлены
+[     0.0 с] [1/7] Подключение к Inventor...
+[     0.0 с] [1/7] Inventor подключен
+[     0.0 с] [2/7] Открытие копии детали и чертежа...
+[     1.9 с] [2/7] Файлы Inventor открыты
+[     1.9 с] [3/7] Переназначение ссылки чертежа на копию детали...
+2026-08-12 17:39:41,345 [INFO] Ожидаемый оригинал: C:\Users\buraa\Desktop\inventor_rebuild\inventor_rebuild\Модели\FS-SM_DGdet_Slider_3.ipt
+2026-08-12 17:39:41,346 [INFO] Целевая копия: C:\Users\buraa\Desktop\inventor_rebuild\inventor_rebuild\Модели\FS-SM_DGdet_Slider_3_updated.ipt
+2026-08-12 17:39:41,366 [INFO] Вид ВИД1: текущая ссылка = 'D:\\Проекты\\FS-SM\\Products\\DGdet\\Slider\\FS-SM_DGdet_Slider_3.ipt'
+2026-08-12 17:39:41,368 [INFO] Вид ВИД1: ссылка не совпадает ни с оригиналом, ни с копией. current=d:/проекты/fs-sm/products/dgdet/slider/fs-sm_dgdet_slider_3.ipt, original=c:/users/buraa/desktop/inventor_rebuild/inventor_rebuild/модели/fs-sm_dgdet_slider_3.ipt
+2026-08-12 17:39:41,375 [INFO] Вид ВИД2: текущая ссылка = 'C:\\Users\\buraa\\Desktop\\inventor_rebuild\\inventor_rebuild\\Модели\\FS-SM_DGdet_Slider_3_updated.ipt'
+2026-08-12 17:39:41,377 [INFO] Вид ВИД2: уже ссылается на копию
+2026-08-12 17:39:41,384 [INFO] Вид ВИД3: текущая ссылка = 'C:\\Users\\buraa\\Desktop\\inventor_rebuild\\inventor_rebuild\\Модели\\FS-SM_DGdet_Slider_3_updated.ipt'
+2026-08-12 17:39:41,385 [INFO] Вид ВИД3: уже ссылается на копию
+2026-08-12 17:39:41,392 [INFO] Вид ВИД4: текущая ссылка = 'C:\\Users\\buraa\\Desktop\\inventor_rebuild\\inventor_rebuild\\Модели\\FS-SM_DGdet_Slider_3_updated.ipt'
+2026-08-12 17:39:41,394 [INFO] Вид ВИД4: уже ссылается на копию
+2026-08-12 17:39:41,400 [INFO] Вид Б: текущая ссылка = 'C:\\Users\\buraa\\Desktop\\inventor_rebuild\\inventor_rebuild\\Модели\\FS-SM_DGdet_Slider_3_updated.ipt'
+2026-08-12 17:39:41,401 [INFO] Вид Б: уже ссылается на копию
+2026-08-12 17:39:41,409 [INFO] Вид ВИД5: текущая ссылка = 'C:\\Users\\buraa\\Desktop\\inventor_rebuild\\inventor_rebuild\\Модели\\FS-SM_DGdet_Slider_3_updated.ipt'
+2026-08-12 17:39:41,411 [INFO] Вид ВИД5: уже ссылается на копию
+2026-08-12 17:39:41,417 [INFO] Вид А: текущая ссылка = 'C:\\Users\\buraa\\Desktop\\inventor_rebuild\\inventor_rebuild\\Модели\\FS-SM_DGdet_Slider_3_updated.ipt'
+2026-08-12 17:39:41,419 [INFO] Вид А: уже ссылается на копию
+2026-08-12 17:39:41,485 [INFO] Ссылки чертежа: проверено=7, заменено=1, подтверждено на updated-модель=6
+2026-08-12 17:39:41,490 [ERROR] Критическая ошибка приложения
+Traceback (most recent call last):
+  File "bootstrap.py", line 57, in main
+    app.run()
+  File "app.py", line 208, in run
+    drawing.Save()
+  File "C:\Users\buraa\AppData\Local\Temp\gen_py\3.10\D98A091D-3A0F-4C3E-B36E-61F62068D488x0x1x0\DrawingDocument.py", line 165, in Save
+    return self._oleobj_.InvokeTypes(50332169, LCID, 1, (24, 0), (),)
+pywintypes.com_error: (-2147352567, 'Ошибка.', (0, None, None, None, 0, -2147467259), None)
+Критическая ошибка приложения. Подробности в логе: C:\Users\buraa\Desktop\inventor_rebuild\inventor_rebuild\logs\InventorUpdater_20260812_173939.log

@@ -91,25 +91,37 @@ def parse_mm(value: Any, average_range: bool = False) -> float | None:
     s = text(value).replace("−", "-")
     if not s:
         return None
-    if not re.match(r"^\s*(?:[-+]?\d|[rр]\s*(?:a|а)?\s*[-+]?\d)", s, re.I):
+
+    # Пропуск пустых значений
+    if s.strip() in ("-", "—", "–", ""):
         return None
-    if re.match(r"^\s*r(?:a|а)\s*[-+]?\d", s, re.I):
+
+    # Убираем служебные пометки
+    s = clean_annotation_text(s)
+
+    # Шероховатость Ra (латинская и кириллическая а)
+    if re.match(r"^\s*r\s*[aа]\s*[-+]?\d", s, re.I):
+        return None
+
+    # Убираем префикс количества + диаметр: 4Ø7 → 7
+    s = re.sub(r"^\s*\d+\s*[ØOОo]\s*", "", s)
+    # Убираем просто диаметр: Ø70 → 70
+    s = re.sub(r"^\s*[ØOОo]\s*", "", s)
+
+    if not re.match(r"^\s*(?:[-+]?\d|[rр]\s*(?:a|а)?\s*[-+]?\d)", s, re.I):
         return None
     if re.search(r"(?:°|deg|рад|rad|´|′)", s, re.I):
         return None
-    
-    # Обработка префикса количества: 4Ø7, 2R0.5, 8R0.2
-    s = re.sub(r"^\s*(\d+)\s*(?=[ØOОoRr])", "", s)
-    
-    # R1, R0.5 — убираем префикс R для получения числа
+
+    # R (радиус) — убираем префикс
     if re.match(r"^\s*r(?:a|а)?\s*[-+]?\d", s, re.I):
         s = re.sub(r"^\s*r(?:a|а)?\s*", "", s, flags=re.I)
-    
-    # Фаски: 0,5x45° → берём первое число (0.5)
+
+    # Фаски: 0,5x45° → берём первое число
     chamfer_match = re.match(r"^\s*(\d+(?:[.,]\d+)?)\s*[x×х]\s*45", s, re.I)
     if chamfer_match:
         return float(chamfer_match.group(1).replace(",", "."))
-    
+
     s = s.replace(",", ".")
     numbers = re.findall(r"[-+]?(?:\d+(?:\.\d+)?|\.\d+)", s)
     if not numbers:
@@ -126,11 +138,18 @@ def parse_angle_deg(value: Any) -> float | None:
     s = text(value).replace(",", ".")
     if not s:
         return None
-    # Расширено: ´, ', ′ тоже маркеры угловых значений
+
+    # Пропуск пустых значений
+    if s.strip() in ("-", "—", "–", ""):
+        return None
+
+    # Убираем служебные пометки
+    s = clean_annotation_text(s)
+
     if not re.search(r"(?:°|deg|рад|rad|´|′|\d\s*[''])", s, re.I):
         return None
-    
-    # Формат: 0°42' или 4°40' или 91°45'
+
+    # Формат: 19°50' или 0°24' или 4°40'
     deg_min_match = re.search(
         r"(\d+(?:\.\d+)?)\s*°\s*(\d+(?:\.\d+)?)?\s*['′´]?", s
     )
@@ -138,17 +157,17 @@ def parse_angle_deg(value: Any) -> float | None:
         degrees = float(deg_min_match.group(1))
         minutes = float(deg_min_match.group(2)) if deg_min_match.group(2) else 0.0
         return degrees + minutes / 60.0
-    
+
     # Формат: только минуты — 48´, 30', 23′
     min_only = re.search(r"^(\d+(?:\.\d+)?)\s*['′´]$", s.strip())
     if min_only:
         return float(min_only.group(1)) / 60.0
-    
+
     # Формат: только градусы — 45°, 2°
     deg_only = re.search(r"(\d+(?:\.\d+)?)\s*°", s)
     if deg_only:
         return float(deg_only.group(1))
-    
+
     return None
 
 
@@ -159,29 +178,93 @@ def parse_measurement_range(value: Any, unit: str = "mm") -> tuple[float, float,
     s = text(value).replace("−", "-").replace(",", ".")
     if not s:
         return None
-    if unit == "deg":
+
+    # Пропуск пустых значений
+    if s.strip() in ("-", "—", "–", ""):
+        return None
+
+    # Убираем служебные пометки
+    s = clean_annotation_text(s)
+
+    # Шероховатость Ra — пропускаем
+    if re.match(r"^\s*r\s*[aа]\s*[-+]?\d", s, re.I):
+        return None
+
+    # === УГЛОВЫЕ ЗНАЧЕНИЯ ===
+    if unit == "deg" or re.search(r"(?:°|´|′)", s):
+        # Угловой диапазон через дефис: 0°24'-1°10'
+        angle_range_match = re.match(
+            r"^\s*(\d+\s*°\s*\d*\s*['′´]?)\s*[-–—]\s*(\d+\s*°\s*\d*\s*['′´]?)\s*$", s
+        )
+        if angle_range_match:
+            low = parse_angle_deg(angle_range_match.group(1))
+            high = parse_angle_deg(angle_range_match.group(2))
+            if low is not None and high is not None:
+                low, high = sorted((low, high))
+                return low, (low + high) / 2.0, high
+
+        # Угловой диапазон через ...
         parts = re.split(r"\.\.\.|\.\.\|…", s)
         values = [parse_angle_deg(part) for part in parts]
         values = [item for item in values if item is not None]
         if len(values) >= 2:
             low, high = sorted(values[:2])
             return low, (low + high) / 2.0, high
+
+        # Одиночный угол
         value_deg = parse_angle_deg(s)
         return (value_deg, value_deg, value_deg) if value_deg is not None else None
-    if re.search(r"(?:°|deg|рад|rad|ra\s*\d|rа\s*\d)", s, re.I):
+
+    # === ЛИНЕЙНЫЕ ЗНАЧЕНИЯ ===
+    if re.search(r"(?:ra\s*\d|rа\s*\d)", s, re.I):
         return None
+
+    # Убираем префикс количества + диаметр
+    s = re.sub(r"^\s*\d+\s*[ØOОo]\s*", "", s)
+    # Убираем просто диаметр
+    s = re.sub(r"^\s*[ØOОo]\s*", "", s)
+
     if not re.match(r"^\s*(?:[-+]?\d|[rр]\s*(?:a|а)?\s*[-+]?\d)", s, re.I):
         return None
+
+    # R (радиус) — убираем префикс
+    if re.match(r"^\s*r(?:a|а)?\s*[-+]?\d", s, re.I):
+        s = re.sub(r"^\s*r(?:a|а)?\s*", "", s, flags=re.I)
+
+    # Фаски: 0,5x45 → берём первое число
+    chamfer_match = re.match(r"^\s*(\d+(?:\.\d+)?)\s*[x×х]\s*45", s, re.I)
+    if chamfer_match:
+        val = float(chamfer_match.group(1))
+        return val, val, val
+
     numbers = re.findall(r"[-+]?(?:\d+(?:\.\d+)?|\.\d+)", s)
     if not numbers:
         return None
     values = [float(n) for n in numbers[:2]]
+
+    # 1. Формат ±X
     if "±" in s and len(values) >= 2:
         center, tolerance = values[0], abs(values[1])
         return center - tolerance, center, center + tolerance
-    if ("..." in s or ".." in s) and len(values) >= 2:
+
+    # 2. Формат X...Y
+    if ("..." in s or ".." in s or "…" in s) and len(values) >= 2:
         low, high = sorted(values[:2])
         return low, (low + high) / 2.0, high
+
+    # 3. Формат X-Y (диапазон через дефис)
+    # Проверяем что это именно диапазон, а не допуск (нет + после дефиса)
+    if len(values) >= 2 and "+" not in s:
+        range_match = re.match(
+            r"^\s*(\d+(?:\.\d+)?)\s*[-–—]\s*(\d+(?:\.\d+)?)\s*$", s
+        )
+        if range_match:
+            low = float(range_match.group(1))
+            high = float(range_match.group(2))
+            low, high = sorted((low, high))
+            return low, (low + high) / 2.0, high
+
+    # 4. Одиночное значение
     return values[0], values[0], values[0]
 
 
@@ -505,6 +588,15 @@ def connect_inventor_ensure(visible: bool):
     return app
 
 
+def clean_annotation_text(s: str) -> str:
+    """Убирает служебные пометки из текста размера."""
+    s = re.sub(r"\s*\([^)]*\)", "", s)
+    s = re.sub(r"\s*\bmax\b", "", s, flags=re.I)
+    s = re.sub(r"\s*\bmin\b", "", s, flags=re.I)
+    s = re.sub(r"\s*по контуру\b", "", s, flags=re.I)
+    return s.strip()
+
+
 def open_part_and_drawing(app, part_path: Path, drawing_path: Path):
     import win32com.client
     part = app.Documents.Open(str(part_path), True)
@@ -539,10 +631,74 @@ def open_part_and_drawing(app, part_path: Path, drawing_path: Path):
 
 
 def replace_drawing_reference(drawing: Any, original: Path, copied: Path) -> dict[str, int]:
-    """Point all drawing view references at the copied IPT where possible."""
     inspected = 0
     replaced = 0
     verified = 0
+
+    logging.info("Ожидаемый оригинал: %s", original.resolve())
+    logging.info("Целевая копия: %s", copied.resolve())
+
+    # Имена файлов для сравнения (без пути)
+    original_name = original.name.lower()
+    copied_name = copied.name.lower()
+
+    for sheet in iter_collection(get(drawing, "Sheets")):
+        for view in iter_collection(get(sheet, "DrawingViews")):
+            view_name = text(get(view, "Name", ""))
+            descriptor = get(view, "ReferencedDocumentDescriptor")
+            if descriptor is None:
+                continue
+            referenced_file = get(descriptor, "ReferencedFileDescriptor")
+            if referenced_file is None:
+                continue
+            inspected += 1
+
+            current_name = text(get(referenced_file, "FullFileName"))
+            if not current_name:
+                current_name = text(get(descriptor, "FullDocumentName"))
+
+            logging.info("Вид %s: текущая ссылка = %r", view_name, current_name)
+
+            if not current_name:
+                continue
+
+            # Сравниваем по имени файла (без пути)
+            current_file_name = Path(current_name).name.lower()
+
+            try:
+                current_resolved = Path(current_name).resolve().as_posix().lower()
+            except (OSError, ValueError):
+                current_resolved = current_name.lower()
+
+            original_resolved = original.resolve().as_posix().lower()
+            copied_resolved = copied.resolve().as_posix().lower()
+
+            if current_resolved == copied_resolved or current_file_name == copied_name:
+                verified += 1
+                logging.info("Вид %s: уже ссылается на копию", view_name)
+            elif current_resolved == original_resolved or current_file_name == original_name:
+                # Совпадение по полному пути ИЛИ по имени файла
+                try:
+                    referenced_file.ReplaceReference(str(copied.resolve()))
+                    replaced += 1
+                    logging.info("Вид %s: ссылка заменена на копию", view_name)
+                except Exception as e:
+                    logging.error("Вид %s: ошибка замены ссылки: %s", view_name, e)
+            else:
+                logging.warning(
+                    "Вид %s: ссылка не совпадает ни с оригиналом, ни с копией. "
+                    "current=%s, original=%s",
+                    view_name, current_resolved, original_resolved,
+                )
+
+    logging.info(
+        "Ссылки чертежа: проверено=%s, заменено=%s, подтверждено на updated-модель=%s",
+        inspected, replaced, verified,
+    )
+    return {"inspected": inspected, "replaced": replaced, "verified": verified}
+                
+    
+    # Финальная проверка
     for sheet in iter_collection(get(drawing, "Sheets")):
         for view in iter_collection(get(sheet, "DrawingViews")):
             descriptor = get(view, "ReferencedDocumentDescriptor")
@@ -551,16 +707,10 @@ def replace_drawing_reference(drawing: Any, original: Path, copied: Path) -> dic
             referenced_file = get(descriptor, "ReferencedFileDescriptor")
             if referenced_file is None:
                 continue
-            inspected += 1
-            current_name = text(get(referenced_file, "FullFileName"))
-            if not current_name:
-                current_name = text(get(descriptor, "FullDocumentName"))
-            if Path(current_name).resolve().as_posix().lower() == original.resolve().as_posix().lower():
-                referenced_file.ReplaceReference(str(copied.resolve()))
-                replaced += 1
             final_name = text(get(referenced_file, "FullFileName"))
             if final_name and Path(final_name).resolve().as_posix().lower() == copied.resolve().as_posix().lower():
-                verified += 1
+                pass  # уже посчитано
+    
     logging.info(
         "Ссылки чертежа: проверено=%s, заменено=%s, подтверждено на updated-модель=%s",
         inspected, replaced, verified,
@@ -724,23 +874,7 @@ def drawing_dimensions(drawing: Any) -> list[dict[str, Any]]:
                 record["source_index"] = len(result)
                 result.append(record)
 
-    # Сводка
-    view_counts: dict[str, int] = {}
-    for r in result:
-        vn = r.get("view_name", "")
-        view_counts[vn] = view_counts.get(vn, 0) + 1
-    logging.info(
-        "Размеры по видам: %s",
-        "; ".join(f"{v or '(не определён)'}: {c}" for v, c in sorted(view_counts.items())),
-    )
-        # Детализация неопределённых
-    undefined = [r for r in result if not r.get("view_name")]
-    if undefined:
-        for r in undefined:
-            logging.warning(
-                "Вид не определён: %r (значение: %g %s)",
-                r["text"], r["value_mm"], "°" if r.get("unit") == "deg" else "мм",
-            )
+    
 
     return result
 
@@ -978,25 +1112,17 @@ def _find_dimension_view(dim: Any, views_info: list[dict]) -> str:
 
 
 def validate_measured_dimensions(
-    dimensions: Sequence[dict[str, Any]],
-    current_values: np.ndarray,
-    *,
-    initial_values: np.ndarray | None = None,
-    reference_values: np.ndarray | None = None,
-    zero_tolerance: float = 1e-6,
-    min_significant_mm: float = 0.02,
-    collapse_ratio: float = 0.08,
-    jump_relative: float = 0.85,
-    jump_absolute_mm: float = 5.0,
-) -> list[str]:
-    """Detect detached dimensions and broken values using freshly measured sizes."""
-    broken: list[str] = []
+    dimensions, current_values, *,
+    initial_values=None, reference_values=None,
+    zero_tolerance=1e-6, min_significant_mm=0.02,
+    collapse_ratio=0.08, jump_relative=0.85, jump_absolute_mm=5.0,
+):
+    broken = []
     for index, record in enumerate(dimensions):
         if index >= len(current_values):
             break
-        label = (
-            f"#{index} {record.get('text', '')!r} on {record.get('sheet', '')}"
-        )
+        label = f"#{index} {record.get('text', '')!r} on {record.get('sheet', '')}"
+        
         attached_initial = record.get("attached_initial")
         attached_current = get(record["dim"], "Attached", None)
         if attached_initial is True and attached_current is False:
@@ -1008,9 +1134,11 @@ def validate_measured_dimensions(
         except (TypeError, ValueError):
             continue
         if not math.isfinite(current):
-            broken.append(f"{label} (некорректное значение: {current_values[index]!r})")
+            broken.append(f"{label} (некорректное значение)")
             continue
 
+        is_angle = record.get("unit") == "deg"
+        
         initial = (
             float(initial_values[index])
             if initial_values is not None and index < len(initial_values)
@@ -1022,27 +1150,31 @@ def validate_measured_dimensions(
             else None
         )
 
+        # Нормализуем текущее значение относительно reference
+        if is_angle and reference is not None:
+            current = normalize_angle_flip(current, reference)
+            current_values[index] = current  # Обновляем для консистентности
+
         for source_name, baseline in (("исходное", initial), ("эталонное", reference)):
             if baseline is None or abs(baseline) <= min_significant_mm:
                 continue
+            
+            # Для углов нормализуем и baseline
+            if is_angle:
+                baseline = normalize_angle_flip(baseline, current)
+            
             if abs(current) <= zero_tolerance:
-                broken.append(
-                    f"{label} (схлопнулось в ноль: {source_name} {baseline:.6g} -> {current:.6g})"
-                )
+                broken.append(f"{label} (схлопнулось в ноль: {source_name} {baseline:.6g} -> {current:.6g})")
                 break
             if abs(current) < collapse_ratio * abs(baseline):
-                broken.append(
-                    f"{label} (резкое схлопывание: {source_name} {baseline:.6g} -> {current:.6g})"
-                )
+                broken.append(f"{label} (резкое схлопывание: {source_name} {baseline:.6g} -> {current:.6g})")
                 break
             delta = abs(current - baseline)
             if (
                 delta > max(jump_absolute_mm, jump_relative * abs(baseline))
                 and abs(current) < collapse_ratio * abs(baseline)
             ):
-                broken.append(
-                    f"{label} (резкий скачок: {source_name} {baseline:.6g} -> {current:.6g})"
-                )
+                broken.append(f"{label} (резкий скачок: {source_name} {baseline:.6g} -> {current:.6g})")
                 break
     return broken
 
@@ -1065,20 +1197,27 @@ def validate_drawing_dimensions(
 
 
 def normalize_dimension_text(value: Any) -> str:
+    """Normalize nominal dimension notation while retaining tolerances."""
     s = text(value).lower().replace("ё", "е")
     s = s.replace(",", ".").replace("−", "-")
     s = s.replace("х", "x").replace("Х", "x")
-    # Убираем "Nместа" / "N мест" (R0,52места → R0,5)
+
+    # Убираем служебные пометки
+    s = clean_annotation_text(s)
+
+    # Убираем "Nместа" / "N мест"
     s = re.sub(r"\d+\s*места?\b", "", s)
-    # Убираем префикс количества: 4Ø7 → Ø7, 2R0,5 → R0,5, 8R0,2 → R0,2
+    # Убираем префикс количества: 4Ø7 → Ø7, 2R0,5 → R0,5
     s = re.sub(r"^\d+\s*(?=[ØOОoRr])", "", s)
-    # Убираем n как артефакт диаметра
+    # Нормализуем Ø и n к единому символу
+    s = re.sub(r"[ØOОo]", "ø", s)
     s = re.sub(r"^n\s*(\d)", r"ø\1", s)
     # Убираем звёздочки
     s = s.replace("*", "")
-    # Убираем "отв." и подобное
-    s = s.replace("°", "").replace("´", "").replace("′", "").replace("'", "")
+    # Убираем "отв."
     s = re.sub(r"\d+\s*отв\.?", "", s)
+    # Убираем Ra (шероховатость)
+    s = re.sub(r"^\s*r\s*[aа]\s*\d+(?:\.\d+)?", "", s, flags=re.I)
     s = re.sub(r"<[^>]+>", "", s)
     s = re.sub(r"(?:\bmm\b|мм)", "", s)
     s = re.sub(r"\s+", "", s)
@@ -1394,6 +1533,15 @@ def score_is_better(
     return candidate[3] < baseline[3]
 
 
+def normalize_angle_flip(value_deg: float, reference_deg: float) -> float:
+    """Нормализация углового перескока через 180°."""
+    if abs(value_deg - reference_deg) > 45.0:
+        flipped = 180.0 - value_deg
+        if abs(flipped - reference_deg) < abs(value_deg - reference_deg):
+            return flipped
+    return value_deg
+
+
 def row_priority_order(
     values: np.ndarray,
     target_min_values: np.ndarray,
@@ -1619,7 +1767,16 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
           original_part: Path | None = None,
           monitor_dimensions: Sequence[dict[str, Any]] | None = None,
           solve_report: dict[str, Any] | None = None,
-          max_integrity_failures: int = 2) -> tuple[np.ndarray, Any, Any, list[dict[str, Any]]]:
+          max_integrity_failures: int = 2,
+          two_phase: bool = True,
+          max_active_params: int = 30,
+          ) -> tuple[np.ndarray, Any, Any, list[dict[str, Any]]]:
+    """
+    two_phase=True  — быстрый режим: фаза 1 (прямые параметры без возмущений),
+                      фаза 2 (Якоби только для оставшихся).
+    two_phase=False — классический режим: полный Якоби каждую итерацию
+                      с отбором релевантных параметров.
+    """
     target_dims = targets
     dimension_records = list(monitor_dimensions or targets)
     direct_discovered_names: set[str] = set()
@@ -1638,10 +1795,12 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             fixed_parameter_names.add(name)
             logging.info("Параметр конусности %s заблокирован от изменений", name)
 
-    # Режим полировки
     polish_mode = False
     polish_no_improve_count = 0
     max_polish_no_improve = 3
+
+    cached_jacobian: np.ndarray | None = None
+    cached_param_expressions: dict[str, str] | None = None
 
     def start_transaction(name: str) -> Any:
         try:
@@ -1680,10 +1839,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                     except Exception:
                         logging.exception("Не удалось восстановить нестабильный параметр %s", name)
                     break
-        logging.warning(
-            "Параметр %s исключён из варьирования: %s",
-            name, reason,
-        )
+        logging.warning("Параметр %s исключён из варьирования: %s", name, reason)
 
     def record_integrity_failure(name: str | None, reason: str) -> None:
         if not name:
@@ -1719,7 +1875,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             )
 
     def refresh_after_rollback() -> None:
-        nonlocal part, drawing, parameters, dimension_records, last_good_all_values
+        nonlocal part, drawing, parameters, dimension_records, last_good_all_values, cached_jacobian, cached_param_expressions
         dimension_records = drawing_dimensions(drawing)
         for target in targets:
             source_index = target.get("source_index")
@@ -1732,6 +1888,8 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
         parameters = all_part_parameters(part, dimension_records)
         rebuild(app, part, drawing)
         last_good_all_values = measure(dimension_records)
+        cached_jacobian = None
+        cached_param_expressions = None
 
     def parameter_by_name(name: str) -> dict[str, Any] | None:
         for record in parameters:
@@ -1744,51 +1902,6 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             if record["name"] == name:
                 return index
         return None
-
-    def select_relevant_parameters(
-        parameters: list[dict[str, Any]],
-        targets: list[dict[str, Any]],
-        max_params: int = 30,
-    ) -> list[dict[str, Any]]:
-        """Отобрать параметры, вероятнее всего влияющие на целевые размеры.
-        
-        Критерии:
-        1. Прямое совпадение значения параметра с целевым размером
-        2. Близость значения параметра к значению размера на чертеже
-        3. Ограничение по количеству
-        """
-        if len(parameters) <= max_params:
-            return parameters
-        
-        target_values_set = set()
-        for t in targets:
-            target_values_set.add(round(t.get("value_mm", t["target_mm"]), 3))
-        
-        scored = []
-        for p in parameters:
-            if not is_variation_allowed(p["name"]):
-                continue
-            p_value = param_mm(p)
-            # Минимальное расстояние до любого целевого размера
-            min_dist = min(
-                abs(p_value - tv) for tv in target_values_set
-            ) if target_values_set else float('inf')
-            
-            # Бонус за прямое совпадение
-            bonus = 0.0
-            if p.get("priority_distance_mm", float('inf')) < 1e-6:
-                bonus = -100.0
-            
-            scored.append((min_dist + bonus, p))
-        
-        scored.sort(key=lambda x: x[0])
-        selected = [p for _, p in scored[:max_params]]
-        
-        logging.info(
-            "Отобрано %s/%s параметров для варьирования (остальные слишком далеки от целевых размеров)",
-            len(selected), len(parameters),
-        )
-        return selected
 
     def current_expressions_by_name() -> dict[str, str]:
         return {
@@ -1950,6 +2063,159 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                 logging.error("Ошибка при проверке виновника %s: %s", name, e)
         return culprits
 
+    def select_relevant_parameters(max_params: int) -> set[str]:
+        """Отобрать параметры, вероятнее всего влияющие на целевые размеры."""
+        allowed = [p for p in parameters if is_variation_allowed(p["name"])]
+        if len(allowed) <= max_params:
+            return {p["name"] for p in allowed}
+
+        target_vals = [t.get("value_mm", t["target_mm"]) for t in targets]
+        scored = []
+        for p in allowed:
+            p_value = param_mm(p)
+            min_dist = min(abs(p_value - tv) for tv in target_vals) if target_vals else float('inf')
+            bonus = -100.0 if p.get("priority_distance_mm", float('inf')) < 1e-6 else 0.0
+            scored.append((min_dist + bonus, p["name"]))
+
+        scored.sort(key=lambda x: x[0])
+        selected = {name for _, name in scored[:max_params]}
+        logging.info(
+            "Отобрано %s/%s параметров для варьирования",
+            len(selected), len(allowed),
+        )
+        return selected
+
+    def jacobian_is_still_valid() -> bool:
+        if cached_jacobian is None or cached_param_expressions is None:
+            return False
+        return current_expressions_by_name() == cached_param_expressions
+
+    def refresh_com_objects() -> None:
+        """Быстрое обновление: переподключение к существующим COM-объектам."""
+        import win32com.client
+        for target in target_dims:
+            try:
+                target["dim"] = win32com.client.Dispatch(target["dim"]._oleobj_)
+            except Exception:
+                pass
+
+    def refresh_com_objects_old() -> None:
+        """Пересоздать COM-объекты размеров после обновления модели."""
+        nonlocal target_dims, dimension_records
+        try:
+            fresh_all = drawing_dimensions(drawing)
+        except Exception:
+            return
+        for target in target_dims:
+            si = target.get("source_index")
+            if si is not None and si < len(fresh_all):
+                target["dim"] = fresh_all[si]["dim"]
+        for record in dimension_records:
+            si = record.get("source_index")
+            if si is not None and si < len(fresh_all):
+                record["dim"] = fresh_all[si]["dim"]
+
+    
+
+    def build_jacobian(
+        current: np.ndarray,
+        active_param_names: set[str],
+        jacobian_reference_all: np.ndarray,
+    ) -> tuple[np.ndarray, set[str]]:
+        nonlocal cached_jacobian, cached_param_expressions
+        nonlocal last_good_all_values, initial_all_values
+
+        if jacobian_is_still_valid():
+            logging.info("Якоби не изменился, используем кэш")
+            return cached_jacobian, set()
+
+        jacobian = np.zeros((len(targets), len(parameters)))
+        perturbed_names: set[str] = set()  # НОВОЕ: реально возмущённые
+        
+        column_by_name = {record["name"]: index for index, record in enumerate(parameters)}
+        allowed_names = [
+            name for name in column_by_name
+            if name in active_param_names and is_variation_allowed(name)
+        ]
+        total = len(allowed_names)
+        logging.info("Построение Якоби: %s параметров...", total)
+
+        for param_idx, name in enumerate(allowed_names):
+            if (param_idx + 1) % 10 == 0 or param_idx == 0:
+                logging.info("  Возмущение %s/%s: %s", param_idx + 1, total, name)
+
+            record = parameter_by_name(name)
+            if record is None:
+                continue
+
+            old_value = param_mm(record)
+            column_valid = False
+            perturbation = eps_mm
+
+            transaction = start_transaction(f"Возмущение {name} eps={perturbation}")
+
+            try:
+                set_param_mm(record, old_value + perturbation)
+                rebuild(app, part, drawing)
+                refresh_com_objects()
+
+                if not check_integrity(
+                    f"возмущение параметра {name}, eps={perturbation:g}",
+                    suspect_param=name,
+                    reference_all_values=jacobian_reference_all,
+                ):
+                    end_transaction(transaction, commit=False)
+                    refresh_com_objects()
+                    try:
+                        drawing.Update2(True)
+                    except Exception:
+                        pass
+
+                    post_restore = measure(dimension_records)
+                    still_broken = validate_measured_dimensions(
+                        dimension_records, post_restore,
+                        initial_values=initial_all_values,
+                        reference_values=last_good_all_values,
+                    )
+                    if still_broken:
+                        last_good_all_values = post_restore.copy()
+
+                    ban_parameter(name, "нестабильность модели при возмущении")
+                    continue
+
+                perturbed = measure(target_dims)
+                for i, t in enumerate(targets):
+                    if t.get("unit") == "deg" and not np.isnan(perturbed[i]):
+                        perturbed[i] = normalize_angle_flip(perturbed[i], current[i])
+
+                max_change = float(np.max(np.abs(perturbed - current)))
+                if max_change > 50.0:
+                    end_transaction(transaction, commit=False)
+                    refresh_com_objects()
+                    continue
+
+                end_transaction(transaction, commit=False)
+                refresh_com_objects()
+
+                if not np.isnan(perturbed).any():
+                    column = parameter_column(name)
+                    if column is not None:
+                        jacobian[:, column] = (perturbed - current) / perturbation
+                    column_valid = True
+                    perturbed_names.add(name)  # НОВОЕ
+
+            except Exception as e:
+                end_transaction(transaction, commit=False)
+                refresh_com_objects()
+                logging.error("Ошибка при возмущении %s: %s", name, e)
+
+            if not column_valid:
+                logging.info("Столбец Якоби для %s пропущен", name)
+
+        cached_jacobian = jacobian.copy()
+        cached_param_expressions = current_expressions_by_name()
+        return jacobian, perturbed_names  # НОВОЕ
+
     def try_apply_delta(
         delta_by_name: dict[str, float],
         baseline_values: np.ndarray,
@@ -1975,11 +2241,20 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
         best_alpha: float | None = None
         best_score: tuple[int, float, float, float] | None = None
 
-        for alpha in (1.0, 0.5, 0.25, 0.125, 0.0625, 0.03125):
+        for alpha in [1]:
             transaction = start_transaction(f"Пробный шаг alpha={alpha}")
             try:
-                restore_expressions(base_expressions)
-                rebuild(app, part, drawing)
+                # === ВСТРОЕННЫЙ БЛОК: один rebuild вместо двух ===
+                # Восстанавливаем все параметры к базовым значениям
+                for name, expr in base_expressions.items():
+                    record = parameter_by_name(name)
+                    if record is None:
+                        continue
+                    try:
+                        record["param"].Expression = expr
+                    except Exception:
+                        pass
+                # Сразу применяем изменения для активных параметров
                 for name in active_names:
                     record = parameter_by_name(name)
                     if record is None:
@@ -1988,50 +2263,69 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                         record,
                         param_mm(record) + float(np.clip(alpha * delta_by_name[name], -max_step_mm, max_step_mm)),
                     )
+                # Один rebuild вместо двух
                 rebuild(app, part, drawing)
-                
+                refresh_com_objects()
+                # === КОНЕЦ ВСТРОЕННОГО БЛОКА ===
+
                 if not check_integrity(
                     f"{stage}, alpha={alpha:g}",
                     reference_all_values=reference_all_values,
                 ):
                     end_transaction(transaction, commit=False)
-                    identify_integrity_culprits(
-                        delta_by_name, alpha, base_expressions, stage, reference_all_values,
-                    )
+                    refresh_com_objects()
                     continue
 
                 candidate = measure(target_dims)
                 if np.isnan(candidate).any():
                     end_transaction(transaction, commit=False)
                     continue
-                
-                # В режиме полировки: кандидат не должен выводить размеры из диапазонов
+
                 if polish_mode and not all_targets_in_range(candidate):
                     end_transaction(transaction, commit=False)
                     continue
-                    
+
                 candidate_score = current_score(candidate)
                 if score_is_better(candidate_score, baseline_score):
                     if best_score is None or score_is_better(candidate_score, best_score):
                         best_candidate = candidate
                         best_alpha = alpha
                         best_score = candidate_score
-                
+
                 end_transaction(transaction, commit=False)
-                
+                refresh_com_objects()
+
             except Exception as e:
                 end_transaction(transaction, commit=False)
+                refresh_com_objects()
                 logging.error("Ошибка в транзакции alpha=%s: %s", alpha, e)
 
         if best_candidate is None:
-            restore_expressions(base_expressions)
+            # Восстанавливаем базовое состояние
+            for name, expr in base_expressions.items():
+                record = parameter_by_name(name)
+                if record is None:
+                    continue
+                try:
+                    record["param"].Expression = expr
+                except Exception:
+                    pass
             rebuild(app, part, drawing)
+            refresh_com_objects()
             return False, None, None, None
 
+        # Финальное применение лучшего alpha
         final_transaction = start_transaction(f"Финальное применение alpha={best_alpha}")
         try:
-            restore_expressions(base_expressions)
-            rebuild(app, part, drawing)
+            # === Тот же блок для финального применения ===
+            for name, expr in base_expressions.items():
+                record = parameter_by_name(name)
+                if record is None:
+                    continue
+                try:
+                    record["param"].Expression = expr
+                except Exception:
+                    pass
             for name in active_names:
                 record = parameter_by_name(name)
                 if record is None:
@@ -2041,30 +2335,124 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                     param_mm(record) + float(np.clip(best_alpha * delta_by_name[name], -max_step_mm, max_step_mm)),
                 )
             rebuild(app, part, drawing)
-            
+            refresh_com_objects()
+            # === КОНЕЦ БЛОКА ===
+
             if not check_integrity(
                 f"{stage}, финальное применение alpha={best_alpha:g}",
                 reference_all_values=reference_all_values,
             ):
                 end_transaction(final_transaction, commit=False)
-                restore_expressions(base_expressions)
+                # Восстанавливаем базовое состояние
+                for name, expr in base_expressions.items():
+                    record = parameter_by_name(name)
+                    if record is None:
+                        continue
+                    try:
+                        record["param"].Expression = expr
+                    except Exception:
+                        pass
                 rebuild(app, part, drawing)
+                refresh_com_objects()
                 return False, None, None, None
-            
+
             end_transaction(final_transaction, commit=True)
             return True, measure(target_dims), best_alpha, best_score
-            
+
         except Exception as e:
             end_transaction(final_transaction, commit=False)
             logging.error("Ошибка при применении лучшего шага: %s", e)
             return False, None, None, None
 
+    # ============================================================
+    # ФАЗА 1 (только two_phase=True): прямые параметры без возмущений
+    # ============================================================
+    if two_phase:
+        logging.info("=== ФАЗА 1: поиск прямых параметров по совпадению значений ===")
+        current = measure(target_dims)
+        phase1_applied = 0
+        used_param_names: set[str] = set()
+
+        for row_idx, target in enumerate(targets):
+            target_val = target.get("value_mm", target["target_mm"])
+            target_unit = target.get("unit", "mm")
+            best_param = None
+            best_dist = 0.05  # порог совпадения
+
+            for p in parameters:
+                if not is_variation_allowed(p["name"]):
+                    continue
+                if p["name"] in used_param_names:
+                    continue
+                if p.get("unit", "mm") != target_unit:
+                    continue
+                dist = abs(param_mm(p) - target_val)
+                if dist < best_dist:
+                    best_dist = dist
+                    best_param = p
+
+            if best_param is None:
+                continue
+
+            step = target_values[row_idx] - current[row_idx]
+            if abs(step) < 1e-9:
+                direct_discovered_names.add(best_param["name"])
+                direct_parameter_by_row[row_idx] = {
+                    "name": best_param["name"],
+                    "model_start_mm": param_mm(best_param),
+                    "model_final_mm": param_mm(best_param),
+                }
+                used_param_names.add(best_param["name"])
+                continue
+
+            transaction = start_transaction(f"Фаза1: {best_param['name']} -> размер {row_idx}")
+            try:
+                old_val = param_mm(best_param)
+                set_param_mm(best_param, old_val + step)
+                rebuild(app, part, drawing)
+
+                if check_integrity(
+                    f"фаза 1, параметр {best_param['name']}",
+                    suspect_param=best_param["name"],
+                    reference_all_values=last_good_all_values,
+                ):
+                    end_transaction(transaction, commit=True)
+                    direct_discovered_names.add(best_param["name"])
+                    direct_parameter_by_row[row_idx] = {
+                        "name": best_param["name"],
+                        "model_start_mm": old_val,
+                        "model_final_mm": old_val + step,
+                    }
+                    used_param_names.add(best_param["name"])
+                    phase1_applied += 1
+                else:
+                    end_transaction(transaction, commit=False)
+            except Exception as e:
+                end_transaction(transaction, commit=False)
+                logging.error("Ошибка фазы 1 для %s: %s", best_param["name"], e)
+
+        logging.info("Фаза 1 завершена: применено %s прямых параметров", phase1_applied)
+
+        if phase1_applied > 0:
+            if not validate_and_save_checkpoint("фаза 1"):
+                current = measure(target_dims)
+
+        current = measure(target_dims)
+        if all_targets_in_range(current):
+            logging.info("Все размеры в диапазонах после фазы 1")
+            return finish(current)
+
+    # ============================================================
+    # ОСНОВНОЙ ЦИКЛ ИТЕРАЦИЙ
+    # ============================================================
+    logging.info("=== Основной цикл итераций (режим: %s) ===",
+                 "двухфазный" if two_phase else "классический")
+
     for iteration in range(max_iter):
         current = measure(target_dims)
         residual = target_values - current
         iteration_start_score = current_score(current)
-        
-        # Управление режимом полировки
+
         if all_targets_in_range(current):
             if not polish_mode:
                 polish_mode = True
@@ -2089,224 +2477,172 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             residual = target_values - current
             continue
 
-        jacobian = np.zeros((len(targets), len(parameters)))
+        # Отбор параметров и построение Якоби
+        active_param_names = select_relevant_parameters(max_active_params)
         jacobian_reference_all = measure(dimension_records)
-        column_by_name = {record["name"]: index for index, record in enumerate(parameters)}
-        
-        for name in list(column_by_name):
-            if not is_variation_allowed(name):
-                continue
-            
-            column_valid = False
-            for attempt, perturbation in enumerate((eps_mm, eps_mm * 0.5, eps_mm * 0.25)):
-                record = parameter_by_name(name)
-                if record is None:
-                    break
-                
-                old_expression = text(get(record["param"], "Expression"))
-                transaction = start_transaction(f"Возмущение {name} eps={perturbation}")
-                
-                try:
-                    record["iteration_expression"] = old_expression
-                    set_param_mm(record, param_mm(record) + perturbation)
-                    rebuild(app, part, drawing)
-                    
-                    if not check_integrity(
-                        f"возмущение параметра {name}, eps={perturbation:g}",
-                        suspect_param=name,
-                        reference_all_values=jacobian_reference_all,
-                    ):
-                        end_transaction(transaction, commit=False)
-                        if attempt == 2:
-                            ban_parameter(name, "не удалось построить чувствительность даже с малым шагом")
-                        continue
-                    
-                    perturbed = measure(target_dims)
-                    end_transaction(transaction, commit=False)
-                    
-                    if not np.isnan(perturbed).any():
-                        column = parameter_column(name)
-                        if column is not None:
-                            jacobian[:, column] = (perturbed - current) / perturbation
-                        column_valid = True
-                        break
-                        
-                except Exception as e:
-                    end_transaction(transaction, commit=False)
-                    logging.error("Ошибка при возмущении %s: %s", name, e)
-                    break
-                finally:
-                    record = parameter_by_name(name)
-                    if record is None:
-                        continue
+        jacobian, perturbed_names = build_jacobian(current, active_param_names, jacobian_reference_all)
+
+        # Прямые пары (только в классическом режиме; в двухфазном они уже применены)
+        if not two_phase:
+            target_units = [target.get("unit", "mm") for target in targets]
+            direct_pairs = [
+                pair for pair in find_direct_pairs(jacobian, current, parameters, targets, target_units)
+                if parameters[pair["column"]]["name"] not in direct_discovered_names
+                and is_variation_allowed(parameters[pair["column"]]["name"])
+            ]
+            accepted_direct_names = set()
+            direct_reference_all = measure(dimension_records)
+
+            for pair in direct_pairs:
+                record = parameters[pair["column"]]
+                if record["name"] in accepted_direct_names:
+                    continue
+
+                if pair.get("conflicts"):
+                    logging.info(
+                        "Прямая пара %s пропущена: конфликты с размерами %s",
+                        record["name"],
+                        ", ".join(str(idx + 1) for idx in pair["conflicts"]),
+                    )
+                    continue
+
+                row = pair["row"]
+                step = (target_values[row] - current[row]) / pair["diagonal"]
+                if abs(step) < 1e-9:
+                    accepted_direct_names.add(record["name"])
+                    direct_discovered_names.add(record["name"])
+                    fixed_parameter_names.discard(record["name"])
+                    direct_parameter_by_row[row] = {
+                        "name": record["name"],
+                        "model_start_mm": param_mm(record),
+                        "model_final_mm": param_mm(record),
+                    }
+                    continue
+
+                expressions_before = [text(get(item["param"], "Expression")) for item in parameters]
+                current_before = current.copy()
+                direct_applied = False
+
+                for step_scale in (1.0, 0.5, 0.25):
+                    transaction = start_transaction(f"Прямая пара {record['name']} scale={step_scale}")
                     try:
-                        record["param"].Expression = old_expression
+                        for item, expression in zip(parameters, expressions_before):
+                            try:
+                                item["param"].Expression = expression
+                            except Exception:
+                                pass
                         rebuild(app, part, drawing)
-                    except Exception:
-                        pass
-                        
-            if not column_valid:
-                logging.info("Столбец Якоби для %s пропущен из-за нестабильности модели", name)
+                        set_param_mm(record, param_mm(record) + float(step * step_scale))
+                        rebuild(app, part, drawing)
 
-        target_units = [target.get("unit", "mm") for target in targets]
-        direct_pairs = [
-            pair for pair in find_direct_pairs(jacobian, current, parameters, targets, target_units)
-            if parameters[pair["column"]]["name"] not in direct_discovered_names
-            and is_variation_allowed(parameters[pair["column"]]["name"])
-        ]
-        accepted_direct_names = set()
-        direct_reference_all = measure(dimension_records)
-        
-        for pair in direct_pairs:
-            record = parameters[pair["column"]]
-            if record["name"] in accepted_direct_names:
-                continue
-            
-            # Пропускаем параметры с конфликтами
-            if pair.get("conflicts"):
-                logging.info(
-                    "Прямая пара %s пропущена: конфликты с размерами %s",
-                    record["name"],
-                    ", ".join(str(idx + 1) for idx in pair["conflicts"]),
-                )
-                continue
-            
-            row = pair["row"]
-            step = (target_values[row] - current[row]) / pair["diagonal"]
-            if abs(step) < 1e-9:
-                accepted_direct_names.add(record["name"])
-                direct_discovered_names.add(record["name"])
-                fixed_parameter_names.discard(record["name"])
-                direct_parameter_by_row[row] = {
-                    "name": record["name"],
-                    "model_start_mm": param_mm(record),
-                    "model_final_mm": param_mm(record),
-                }
-                continue
-
-            expressions_before = [text(get(item["param"], "Expression")) for item in parameters]
-            current_before = current.copy()
-            direct_applied = False
-            
-            for step_scale in (1.0, 0.5, 0.25):
-                transaction = start_transaction(f"Прямая пара {record['name']} scale={step_scale}")
-                try:
-                    for item, expression in zip(parameters, expressions_before):
-                        try:
-                            item["param"].Expression = expression
-                        except Exception:
-                            pass
-                    rebuild(app, part, drawing)
-                    set_param_mm(record, param_mm(record) + float(step * step_scale))
-                    rebuild(app, part, drawing)
-                    
-                    if check_integrity(
-                        f"прямая пара {record['name']}, итерация {iteration + 1}, scale={step_scale:g}",
-                        suspect_param=record["name"],
-                        reference_all_values=direct_reference_all,
-                    ):
-                        direct_applied = True
-                        end_transaction(transaction, commit=True)
-                        break
-                    else:
+                        if check_integrity(
+                            f"прямая пара {record['name']}, итерация {iteration + 1}, scale={step_scale:g}",
+                            suspect_param=record["name"],
+                            reference_all_values=direct_reference_all,
+                        ):
+                            direct_applied = True
+                            end_transaction(transaction, commit=True)
+                            break
+                        else:
+                            end_transaction(transaction, commit=False)
+                    except Exception as e:
                         end_transaction(transaction, commit=False)
-                except Exception as e:
-                    end_transaction(transaction, commit=False)
-                    logging.error("Ошибка при применении прямой пары %s: %s", record['name'], e)
-            
-            if not direct_applied:
-                restore_transaction = start_transaction(f"Восстановление после неудачной прямой пары {record['name']}")
-                try:
-                    for item, expression in zip(parameters, expressions_before):
-                        try:
-                            item["param"].Expression = expression
-                        except Exception:
-                            pass
-                    rebuild(app, part, drawing)
-                    end_transaction(restore_transaction, commit=True)
-                except Exception as e:
-                    end_transaction(restore_transaction, commit=False)
-                    logging.error("Ошибка при восстановлении: %s", e)
-                logging.info("Прямая пара отклонена: %s, модель нестабильна", record["name"])
-                continue
+                        logging.error("Ошибка при применении прямой пары %s: %s", record['name'], e)
 
-            candidate = measure(target_dims)
-            
-            # В режиме полировки: не принимать если выводит из диапазонов
-            if polish_mode and not all_targets_in_range(candidate):
-                rollback_transaction = start_transaction(f"Откат прямой пары {record['name']} (полировка)")
-                try:
-                    for item, expression in zip(parameters, expressions_before):
-                        try:
-                            item["param"].Expression = expression
-                        except Exception:
-                            pass
-                    rebuild(app, part, drawing)
-                    end_transaction(rollback_transaction, commit=True)
-                except Exception:
-                    end_transaction(rollback_transaction, commit=False)
-                continue
-            
-            candidate_score = current_score(candidate)
-            baseline_score = current_score(current_before)
-            other_rows = np.delete(candidate - current_before, row)
-            target_improved = score_is_better(candidate_score, baseline_score)
-            other_impact = float(np.max(np.abs(other_rows))) if len(other_rows) else 0.0
+                if not direct_applied:
+                    restore_transaction = start_transaction(f"Восстановление после неудачной прямой пары {record['name']}")
+                    try:
+                        for item, expression in zip(parameters, expressions_before):
+                            try:
+                                item["param"].Expression = expression
+                            except Exception:
+                                pass
+                        rebuild(app, part, drawing)
+                        end_transaction(restore_transaction, commit=True)
+                    except Exception as e:
+                        end_transaction(restore_transaction, commit=False)
+                        logging.error("Ошибка при восстановлении: %s", e)
+                    logging.info("Прямая пара отклонена: %s, модель нестабильна", record["name"])
+                    continue
 
-            if target_improved:
-                current = candidate
-                accepted_direct_names.add(record["name"])
-                direct_discovered_names.add(record["name"])
-                fixed_parameter_names.discard(record["name"])
-                direct_parameter_by_row[row] = {
-                    "name": record["name"],
-                    "model_start_mm": param_mm(record) - float(step),
-                    "model_final_mm": param_mm(record),
-                }
-                logging.info(
-                    "Прямая пара принята: %s -> размер строки %s, шаг %.6f мм, "
-                    "J=%.6f, изменение остальных=%.6f мм, in-range=%s/%s",
-                    record["name"], row, float(step), pair["diagonal"], other_impact,
-                    candidate_score[0], len(targets),
-                )
-            else:
-                rollback_transaction = start_transaction(f"Откат прямой пары {record['name']}")
-                try:
-                    for item, expression in zip(parameters, expressions_before):
-                        try:
-                            item["param"].Expression = expression
-                        except Exception:
-                            pass
-                    rebuild(app, part, drawing)
-                    end_transaction(rollback_transaction, commit=True)
-                except Exception as e:
-                    end_transaction(rollback_transaction, commit=False)
-                    logging.error("Ошибка при откате прямой пары: %s", e)
-                logging.info(
-                    "Прямая пара отклонена: %s, улучшение=%s, изменение остальных=%.6f мм",
-                    record["name"], target_improved, other_impact,
-                )
+                candidate = measure(target_dims)
 
-        if accepted_direct_names:
-            residual = target_values - current
-            logging.info(
-                "Принято прямых пар: %s; прямые параметры оставлены в остаточной задаче",
-                len(accepted_direct_names),
-            )
-            if all_targets_in_range(current) and not polish_mode:
-                polish_mode = True
-                polish_no_improve_count = 0
-                logging.info("Все размеры в диапазонах после прямых пар. Режим полировки.")
-            if not validate_and_save_checkpoint(f"прямые пары, итерация {iteration + 1}"):
-                current = measure(target_dims)
+                if polish_mode and not all_targets_in_range(candidate):
+                    rollback_transaction = start_transaction(f"Откат прямой пары {record['name']} (полировка)")
+                    try:
+                        for item, expression in zip(parameters, expressions_before):
+                            try:
+                                item["param"].Expression = expression
+                            except Exception:
+                                pass
+                        rebuild(app, part, drawing)
+                        end_transaction(rollback_transaction, commit=True)
+                    except Exception:
+                        end_transaction(rollback_transaction, commit=False)
+                    continue
+
+                candidate_score = current_score(candidate)
+                baseline_score = current_score(current_before)
+                other_rows = np.delete(candidate - current_before, row)
+                target_improved = score_is_better(candidate_score, baseline_score)
+                other_impact = float(np.max(np.abs(other_rows))) if len(other_rows) else 0.0
+
+                if target_improved:
+                    current = candidate
+                    accepted_direct_names.add(record["name"])
+                    direct_discovered_names.add(record["name"])
+                    fixed_parameter_names.discard(record["name"])
+                    direct_parameter_by_row[row] = {
+                        "name": record["name"],
+                        "model_start_mm": param_mm(record) - float(step),
+                        "model_final_mm": param_mm(record),
+                    }
+                    logging.info(
+                        "Прямая пара принята: %s -> размер строки %s, шаг %.6f мм, "
+                        "J=%.6f, изменение остальных=%.6f мм, in-range=%s/%s",
+                        record["name"], row, float(step), pair["diagonal"], other_impact,
+                        candidate_score[0], len(targets),
+                    )
+                else:
+                    rollback_transaction = start_transaction(f"Откат прямой пары {record['name']}")
+                    try:
+                        for item, expression in zip(parameters, expressions_before):
+                            try:
+                                item["param"].Expression = expression
+                            except Exception:
+                                pass
+                        rebuild(app, part, drawing)
+                        end_transaction(rollback_transaction, commit=True)
+                    except Exception as e:
+                        end_transaction(rollback_transaction, commit=False)
+                        logging.error("Ошибка при откате прямой пары: %s", e)
+                    logging.info(
+                        "Прямая пара отклонена: %s, улучшение=%s, изменение остальных=%.6f мм",
+                        record["name"], target_improved, other_impact,
+                    )
+
+            if accepted_direct_names:
                 residual = target_values - current
-            continue
+                logging.info(
+                    "Принято прямых пар: %s; прямые параметры оставлены в остаточной задаче",
+                    len(accepted_direct_names),
+                )
+                if all_targets_in_range(current) and not polish_mode:
+                    polish_mode = True
+                    polish_no_improve_count = 0
+                    logging.info("Все размеры в диапазонах после прямых пар. Режим полировки.")
+                if not validate_and_save_checkpoint(f"прямые пары, итерация {iteration + 1}"):
+                    current = measure(target_dims)
+                    residual = target_values - current
+                continue
 
+        # Фиксация неактивных параметров
         inactive_columns = [
             column for column in range(jacobian.shape[1])
             if (
                 is_variation_allowed(parameters[column]["name"])
                 and parameters[column]["name"] not in direct_discovered_names
+                and parameters[column]["name"] in perturbed_names  # НОВОЕ
                 and float(np.max(np.abs(jacobian[:, column]))) < 1e-8
             )
         ]
@@ -2333,7 +2669,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             except Exception as e:
                 end_transaction(fix_transaction, commit=False)
                 logging.error("Ошибка при фиксации параметров: %s", e)
-            
+
             current = measure(target_dims)
             residual = target_values - current
             jacobian[:, inactive_columns] = 0.0
@@ -2342,7 +2678,9 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             raise RuntimeError("Не осталось параметров для остаточного решения")
         active_columns = [
             column for column in range(len(parameters))
-            if column not in inactive_columns and is_variation_allowed(parameters[column]["name"])
+            if column not in inactive_columns
+            and is_variation_allowed(parameters[column]["name"])
+            and parameters[column]["name"] in active_param_names
         ]
         if not active_columns:
             logging.warning("Все параметры модели не влияют на целевые размеры")
@@ -2422,25 +2760,25 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                 high = float(target.get("target_max_mm", target["target_mm"]))
                 if not (low - tolerance_mm <= value <= high + tolerance_mm):
                     stuck_indices.append(i)
-            
+
             for stuck_idx in stuck_indices:
                 stuck_target = targets[stuck_idx]
                 stuck_current = float(current[stuck_idx])
                 stuck_low = float(stuck_target.get("target_min_mm", stuck_target["target_mm"]))
                 stuck_high = float(stuck_target.get("target_max_mm", stuck_target["target_mm"]))
-                
+
                 influencing_cols = [
                     col for col in range(len(parameters))
                     if abs(jacobian[stuck_idx, col]) > 1e-6 and is_variation_allowed(parameters[col]["name"])
                 ]
-                
+
                 if not influencing_cols:
                     continue
-                
+
                 for col in influencing_cols:
                     param_name = parameters[col]["name"]
                     j_stuck = float(jacobian[stuck_idx, col])
-                    
+
                     other_in_range = []
                     for other_idx in range(len(targets)):
                         if other_idx == stuck_idx:
@@ -2455,13 +2793,13 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                             margin_low = other_current - other_low
                             margin_high = other_high - other_current
                             other_in_range.append((other_idx, margin_low, margin_high, float(jacobian[other_idx, col])))
-                    
+
                     if not other_in_range:
                         continue
-                    
+
                     needed_change = (stuck_low - stuck_current) if stuck_current < stuck_low else (stuck_high - stuck_current)
                     param_step = needed_change / j_stuck
-                    
+
                     max_allowed_step = float('inf')
                     for other_idx, margin_low, margin_high, j_other in other_in_range:
                         if j_other * j_stuck > 0:
@@ -2470,38 +2808,38 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                             else:
                                 max_step = margin_low / abs(j_other)
                             max_allowed_step = min(max_allowed_step, max_step)
-                    
+
                     if max_allowed_step < 1e-9 or not math.isfinite(max_allowed_step):
                         continue
-                    
+
                     actual_step = float(np.clip(param_step, -max_allowed_step * 0.9, max_allowed_step * 0.9))
                     if abs(actual_step) < 1e-9:
                         continue
-                    
+
                     logging.info(
                         "Компромисс: размер %d (%.3f -> %.3f), параметр %s, шаг %.6f мм",
                         stuck_idx + 1, stuck_current, stuck_current + j_stuck * actual_step,
                         param_name, actual_step,
                     )
-                    
+
                     transaction = start_transaction(f"Компромисс для размера {stuck_idx + 1}")
                     try:
                         record = parameter_by_name(param_name)
                         if record is None:
                             end_transaction(transaction, commit=False)
                             continue
-                        
+
                         set_param_mm(record, param_mm(record) + actual_step)
                         rebuild(app, part, drawing)
-                        
+
                         candidate_comp = measure(target_dims)
                         if np.isnan(candidate_comp).any():
                             end_transaction(transaction, commit=False)
                             continue
-                        
+
                         candidate_score = current_score(candidate_comp)
                         baseline_score_comp = current_score(current)
-                        
+
                         if score_is_better(candidate_score, baseline_score_comp):
                             end_transaction(transaction, commit=True)
                             current = candidate_comp
@@ -2520,10 +2858,10 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                     except Exception as e:
                         end_transaction(transaction, commit=False)
                         logging.error("Ошибка при компромиссе: %s", e)
-                    
+
                     if accepted:
                         break
-                
+
                 if accepted:
                     break
 
@@ -2557,8 +2895,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                 "состояние откатано, решение продолжается",
                 iteration + 1,
             )
-            
-            # В режиме полировки: считаем отсутствие улучшения
+
             if polish_mode:
                 polish_no_improve_count += 1
                 if polish_no_improve_count >= max_polish_no_improve:
@@ -2568,7 +2905,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                     )
                     log_iteration_table(iteration + 1, current)
                     return finish(current)
-            
+
             if iteration >= 2 and not polish_mode:
                 stuck_indices = []
                 for i, (target, value) in enumerate(zip(targets, current)):
@@ -2576,10 +2913,10 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                     high = float(target.get("target_max_mm", target["target_mm"]))
                     if not (low - tolerance_mm <= value <= high + tolerance_mm):
                         stuck_indices.append(i)
-                
+
                 if stuck_indices:
                     diagnose_coupled_dimensions(stuck_indices, jacobian, parameters, targets, current)
-            
+
             continue
 
         # Проверка полировки после принятого шага
@@ -2588,7 +2925,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                 polish_no_improve_count = 0
             else:
                 polish_no_improve_count += 1
-            
+
             if polish_no_improve_count >= max_polish_no_improve:
                 logging.info(
                     "Полировка завершена: RMS не улучшается %d итераций подряд. Финальный RMS: %.6f",
@@ -2617,7 +2954,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             log_iteration_table(iteration + 1, candidate)
         for record in parameters:
             record.pop("iteration_expression", None)
-    
+
     # Завершение по лимиту итераций
     final_values = measure(target_dims)
     if polish_mode:
@@ -2661,14 +2998,27 @@ def main(argv: Sequence[str] | None = None) -> int:
     rebuild(app, part, drawing)
     dimensions = drawing_dimensions(drawing)
     matches = match_changes(dimensions, changes, tol_mm=0.02)
+
     targets = []
-    for match in matches:
-        change = match["change"]
-        target = dict(dimensions[match["dimension_index"]])
-        target["target_mm"] = change.new_mm
-        target["target_min_mm"] = change.new_min_mm
-        target["target_max_mm"] = change.new_max_mm
-        target["unit"] = change.unit
+    for m in matches:
+        target = dict(dimensions[m['dimension_index']])
+        target['target_mm'] = m['change'].new_mm
+        target['unit'] = m['change'].unit
+        if target['unit'] == 'deg':
+            drawing_value = target['value_mm']  # Текущее значение на чертеже
+            target_value = target['target_mm']
+            # Если чертёж показывает 179°, а цель 1.5° → инвертируем цель
+            if abs(drawing_value - (180.0 - target_value)) < abs(drawing_value - target_value):
+                target['target_mm'] = 180.0 - target_value
+                if target.get('target_min_mm') is not None:
+                    old_min, old_max = target['target_min_mm'], target['target_max_mm']
+                    target['target_min_mm'] = 180.0 - old_max
+                    target['target_max_mm'] = 180.0 - old_min
+                logging.info(
+                    "Угловая цель инвертирована для согласования с чертежом: %s -> %s",
+                    m['change'].new_mm, target['target_mm'],
+                )
+        
         targets.append(target)
     parameters = all_part_parameters(part)
     final = solve(app, part, drawing, parameters, targets, eps_mm=0.05,

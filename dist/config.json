@@ -1,0 +1,15 @@
+{
+  "MODEL_DIR": "",
+  "APPLY_CHANGES": true,
+  "VISIBLE_INVENTOR": true,
+  "HYPERPARAM_TEST": false,
+  "AUTO_RESOLVE_AMBIGUOUS": true,
+  "SHEET_NAME": null,
+  "USE_TWO_PHASE": true,
+  "MAX_ACTIVE_PARAMS": 60,
+  "MATCH_TOL_MM": 0.02,
+  "RESULT_TOL_MM": 0.02,
+  "EPS_MM": 0.1,
+  "MAX_ITER": 3,
+  "MAX_PARAM_STEP_MM": 0.5
+}
