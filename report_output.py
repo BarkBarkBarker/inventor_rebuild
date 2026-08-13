@@ -68,11 +68,6 @@ class ReportWriter:
         paths = []
 
         try:
-            paths.append(self._save_csv(safe, headers, rows))
-        except Exception:
-            logging.exception("Не удалось сохранить CSV: %s", title)
-
-        try:
             paths.append(self._save_html(safe, title, headers, rows, row_colors))
         except Exception:
             logging.exception("Не удалось сохранить HTML: %s", title)

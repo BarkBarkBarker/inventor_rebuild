@@ -7,7 +7,8 @@ import json
 import logging
 import shutil
 import sys
-
+import math
+import re
 import numpy as np
 
 try:
@@ -93,6 +94,74 @@ def target_limits(target: dict) -> tuple[float, float]:
     return low, high
 
 
+def _safe_stage_name(value: str) -> str:
+    s = str(value)
+    s = re.sub(r"[^0-9A-Za-zА-Яа-яЁё_-]+", "_", s)
+    s = re.sub(r"_+", "_", s)
+    return s.strip("_") or "stage"
+
+
+def save_iteration_report(
+    reporter,
+    name: str,
+    title: str,
+    targets: list,
+    values,
+    tolerance_mm: float,
+) -> None:
+    headers = [
+        "№",
+        "Размер",
+        "Исходный",
+        "Цель",
+        "Текущее",
+        "Ошибка",
+        "Диапазон",
+        "Статус",
+    ]
+
+    rows = []
+    colors = []
+
+    for i, target in enumerate(targets):
+        target_value = float(target.get("target_mm", 0.0))
+
+        if i < len(values):
+            current_value = float(values[i])
+        else:
+            current_value = float("nan")
+
+        low, high = target_limits(target)
+
+        if math.isfinite(current_value):
+            error = abs(current_value - target_value)
+            in_range = low - tolerance_mm <= current_value <= high + tolerance_mm
+        else:
+            error = float("nan")
+            in_range = False
+
+        status = "В диапазоне" if in_range else "Вне диапазона"
+        color = "#c6efce" if in_range else "#ffc7ce"
+
+        initial_value = target.get("value_mm", "")
+
+        rows.append(
+            [
+                i + 1,
+                target.get("text", ""),
+                initial_value,
+                f"{target_value:.6g}",
+                f"{current_value:.6g}",
+                f"{error:.6g}",
+                f"{low:.6g} ... {high:.6g}",
+                status,
+            ]
+        )
+        colors.append(color)
+
+    reporter.save_table(name, title, headers, rows, colors)
+
+
 def run() -> None:
     cfg = load_config()
 
@@ -113,6 +182,31 @@ def run() -> None:
         if save_reports
         else None
     )
+
+    iteration_counter = {"n": 0}
+
+    def on_solve_iteration(stage: str, values, targets_):
+        if reporter is None:
+            return
+
+        iteration_counter["n"] += 1
+
+        safe_stage = _safe_stage_name(stage)
+        name = f"iteration_{iteration_counter['n']:02d}_{safe_stage}"
+        title = f"Промежуточный отчёт: {stage}"
+
+        try:
+            save_iteration_report(
+                reporter,
+                name,
+                title,
+                targets_,
+                values,
+                float(cfg.get("RESULT_TOL_MM", 0.02)),
+            )
+        except Exception:
+            logging.exception("Не удалось сохранить промежуточный отчёт: %s", stage)
+
 
     print("Лог:", log_path)
 
@@ -371,6 +465,7 @@ def run() -> None:
         solve_report=solve_report,
         two_phase=bool(cfg.get("USE_TWO_PHASE", True)),
         max_active_params=int(cfg.get("MAX_ACTIVE_PARAMS", 60)),
+        iteration_callback=on_solve_iteration if reporter else None,
     )
 
     target_values = np.asarray([float(t["target_mm"]) for t in targets], dtype=float)
@@ -508,14 +603,61 @@ def run() -> None:
             break
 
     if not all_in_range:
+        logging.error(
+            "Не все размеры попали в фактические диапазоны. "
+            "Будут сохранены файлы с суффиксом _fail."
+        )
+
+        try:
+            fail_part, fail_drawing = save_fail_documents(
+                ir,
+                part,
+                drawing,
+                output_part,
+                output_drawing,
+                part_path,
+                model_dir,
+            )
+
+            print("Fail деталь:", fail_part)
+            print("Fail чертёж:", fail_drawing)
+
+        except Exception:
+            logging.exception("Не удалось сохранить fail-копии модели и чертежа")
+
+        if reporter:
+            try:
+                reporter.save_table(
+                    "result_table_fail",
+                    "Итоговый отчёт (FAIL)",
+                    table2_headers,
+                    table2_rows,
+                    table2_colors,
+                )
+            except Exception:
+                logging.exception("Не удалось сохранить fail-отчёт")
+
         raise RuntimeError(
-            "Не все размеры попали в фактические диапазоны; файлы не сохраняются."
+            "Не все размеры попали в фактические диапазоны. "
+            "Сохранены файлы с суффиксом _fail."
         )
 
     ir.apply_final_drawing_tolerances(drawing, targets, final_values)
 
     part.Save()
     drawing.Save()
+
+    if reporter:
+        try:
+            reporter.save_table(
+                "result_table_success",
+                "Итоговый отчёт (SUCCESS)",
+                table2_headers,
+                table2_rows,
+                table2_colors,
+            )
+        except Exception:
+            logging.exception("Не удалось сохранить итоговый success-отчёт")
 
     print("Сохранено:", output_part)
     print("Лог:", log_path)

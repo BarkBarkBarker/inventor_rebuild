@@ -92,20 +92,15 @@ def parse_mm(value: Any, average_range: bool = False) -> float | None:
     if not s:
         return None
 
-    # Пропуск пустых значений
     if s.strip() in ("-", "—", "–", ""):
         return None
 
-    # Убираем служебные пометки
     s = clean_annotation_text(s)
 
-    # Шероховатость Ra (латинская и кириллическая а)
     if re.match(r"^\s*r\s*[aа]\s*[-+]?\d", s, re.I):
         return None
 
-    # Убираем префикс количества + диаметр: 4Ø7 → 7
     s = re.sub(r"^\s*\d+\s*[ØOОo]\s*", "", s)
-    # Убираем просто диаметр: Ø70 → 70
     s = re.sub(r"^\s*[ØOОo]\s*", "", s)
 
     if not re.match(r"^\s*(?:[-+]?\d|[rр]\s*(?:a|а)?\s*[-+]?\d)", s, re.I):
@@ -113,17 +108,16 @@ def parse_mm(value: Any, average_range: bool = False) -> float | None:
     if re.search(r"(?:°|deg|рад|rad|´|′)", s, re.I):
         return None
 
-    # R (радиус) — убираем префикс
     if re.match(r"^\s*r(?:a|а)?\s*[-+]?\d", s, re.I):
         s = re.sub(r"^\s*r(?:a|а)?\s*", "", s, flags=re.I)
 
-    # Фаски: 0,5x45° → берём первое число
     chamfer_match = re.match(r"^\s*(\d+(?:[.,]\d+)?)\s*[x×х]\s*45", s, re.I)
     if chamfer_match:
         return float(chamfer_match.group(1).replace(",", "."))
 
     s = s.replace(",", ".")
-    numbers = re.findall(r"[-+]?(?:\d+(?:\.\d+)?|\.\d+)", s)
+    # ИСПРАВЛЕННЫЙ REGEX
+    numbers = re.findall(r"[-+]?\d+(?:\.\d+)?", s)
     if not numbers:
         return None
     try:
@@ -179,20 +173,16 @@ def parse_measurement_range(value: Any, unit: str = "mm") -> tuple[float, float,
     if not s:
         return None
 
-    # Пропуск пустых значений
     if s.strip() in ("-", "—", "–", ""):
         return None
 
-    # Убираем служебные пометки
     s = clean_annotation_text(s)
 
-    # Шероховатость Ra — пропускаем
     if re.match(r"^\s*r\s*[aа]\s*[-+]?\d", s, re.I):
         return None
 
     # === УГЛОВЫЕ ЗНАЧЕНИЯ ===
     if unit == "deg" or re.search(r"(?:°|´|′)", s):
-        # Угловой диапазон через дефис: 0°24'-1°10'
         angle_range_match = re.match(
             r"^\s*(\d+\s*°\s*\d*\s*['′´]?)\s*[-–—]\s*(\d+\s*°\s*\d*\s*['′´]?)\s*$", s
         )
@@ -203,7 +193,6 @@ def parse_measurement_range(value: Any, unit: str = "mm") -> tuple[float, float,
                 low, high = sorted((low, high))
                 return low, (low + high) / 2.0, high
 
-        # Угловой диапазон через ...
         parts = re.split(r"\.\.\.|\.\.\|…", s)
         values = [parse_angle_deg(part) for part in parts]
         values = [item for item in values if item is not None]
@@ -211,7 +200,6 @@ def parse_measurement_range(value: Any, unit: str = "mm") -> tuple[float, float,
             low, high = sorted(values[:2])
             return low, (low + high) / 2.0, high
 
-        # Одиночный угол
         value_deg = parse_angle_deg(s)
         return (value_deg, value_deg, value_deg) if value_deg is not None else None
 
@@ -219,41 +207,34 @@ def parse_measurement_range(value: Any, unit: str = "mm") -> tuple[float, float,
     if re.search(r"(?:ra\s*\d|rа\s*\d)", s, re.I):
         return None
 
-    # Убираем префикс количества + диаметр
     s = re.sub(r"^\s*\d+\s*[ØOОo]\s*", "", s)
-    # Убираем просто диаметр
     s = re.sub(r"^\s*[ØOОo]\s*", "", s)
 
     if not re.match(r"^\s*(?:[-+]?\d|[rр]\s*(?:a|а)?\s*[-+]?\d)", s, re.I):
         return None
 
-    # R (радиус) — убираем префикс
     if re.match(r"^\s*r(?:a|а)?\s*[-+]?\d", s, re.I):
         s = re.sub(r"^\s*r(?:a|а)?\s*", "", s, flags=re.I)
 
-    # Фаски: 0,5x45 → берём первое число
     chamfer_match = re.match(r"^\s*(\d+(?:\.\d+)?)\s*[x×х]\s*45", s, re.I)
     if chamfer_match:
         val = float(chamfer_match.group(1))
         return val, val, val
 
-    numbers = re.findall(r"[-+]?(?:\d+(?:\.\d+)?|\.\d+)", s)
+    # ИСПРАВЛЕННЫЙ REGEX: убрана альтернатива \.\d+
+    numbers = re.findall(r"[-+]?\d+(?:\.\d+)?", s)
     if not numbers:
         return None
     values = [float(n) for n in numbers[:2]]
 
-    # 1. Формат ±X
     if "±" in s and len(values) >= 2:
         center, tolerance = values[0], abs(values[1])
         return center - tolerance, center, center + tolerance
 
-    # 2. Формат X...Y
     if ("..." in s or ".." in s or "…" in s) and len(values) >= 2:
         low, high = sorted(values[:2])
         return low, (low + high) / 2.0, high
 
-    # 3. Формат X-Y (диапазон через дефис)
-    # Проверяем что это именно диапазон, а не допуск (нет + после дефиса)
     if len(values) >= 2 and "+" not in s:
         range_match = re.match(
             r"^\s*(\d+(?:\.\d+)?)\s*[-–—]\s*(\d+(?:\.\d+)?)\s*$", s
@@ -264,7 +245,6 @@ def parse_measurement_range(value: Any, unit: str = "mm") -> tuple[float, float,
             low, high = sorted((low, high))
             return low, (low + high) / 2.0, high
 
-    # 4. Одиночное значение
     return values[0], values[0], values[0]
 
 
@@ -340,7 +320,11 @@ def parse_rows(rows: Iterable[Sequence[Any]], default_range_mm: float = 0.0) -> 
                 view_name=view_name,
                 has_explicit_range=has_explicit_range,
             ))
-
+        print("\nПроверка изменений после парсинга:")
+        for change in changes[:10]:
+            print(f"  Строка {change.row}: old={change.old_mm}, new={change.new_mm}, "
+                f"min={change.new_min_mm}, max={change.new_max_mm}, "
+                f"old_text={change.old_text!r}, new_text={change.new_text!r}")
         if not changes:
             raise ValueError("Таблица содержит заголовки old/new, но не содержит строк изменений")
         return changes
@@ -1111,6 +1095,22 @@ def _find_dimension_view(dim: Any, views_info: list[dict]) -> str:
     return ""
 
 
+def _extract_nominal_from_text(text_str: str) -> float | None:
+    """Извлечь номинал из текста размера, отбросив допуски."""
+    s = text(text_str).lower().replace(",", ".").replace("−", "-")
+    s = clean_annotation_text(s)
+    s = re.sub(r"^\s*\d+\s*[ØOОo]\s*", "", s)
+    s = re.sub(r"^\s*[ØOОo]\s*", "", s)
+    if re.match(r"^\s*r(?:a|а)?\s*[-+]?\d", s, re.I):
+        s = re.sub(r"^\s*r(?:a|а)?\s*", "", s, flags=re.I)
+    # Убираем допуски: +0.7, -0.5, ±0.3
+    s = re.sub(r"[-+±]\s*\d+(?:\.\d+)?", "", s)
+    numbers = re.findall(r"\d+(?:\.\d+)?", s)
+    if numbers:
+        return float(numbers[0])
+    return None
+
+
 def validate_measured_dimensions(
     dimensions, current_values, *,
     initial_values=None, reference_values=None,
@@ -1275,12 +1275,12 @@ def match_changes(
         # Обязательный фильтр: R/Ø в таблице ↔ R/Ø на чертеже
         if change.old_text:
             norm_change = normalize_dimension_text(change.old_text)
-            change_has_geo_prefix = bool(re.match(r"^[rø]", norm_change))
+            change_has_r_prefix = bool(re.match(r"^r", norm_change))
             filtered_pool = []
             for i in pool:
                 norm_dim = normalize_dimension_text(dimensions[i].get("text", ""))
-                dim_has_geo_prefix = bool(re.match(r"^[rø]", norm_dim))
-                if change_has_geo_prefix == dim_has_geo_prefix:
+                dim_has_r_prefix = bool(re.match(r"^r", norm_dim))
+                if change_has_r_prefix == dim_has_r_prefix:
                     filtered_pool.append(i)
             if filtered_pool:
                 pool = filtered_pool
@@ -1295,13 +1295,14 @@ def match_changes(
 
         # Fallback по тексту
         if not candidates and change.old_text:
-            requested = normalize_dimension_text(change.old_text)
-            candidates = [
-                i for i in pool
-                if i not in used
-                and dimensions[i].get("unit", "mm") == change.unit
-                and normalize_dimension_text(dimensions[i].get("text", "")) == requested
-            ]
+            change_nominal = _extract_nominal_from_text(change.old_text)
+            if change_nominal is not None:
+                candidates = [
+                    i for i in pool
+                    if i not in used
+                    and dimensions[i].get("unit", "mm") == change.unit
+                    and abs(dimensions[i]["value_mm"] - change_nominal) <= max(tol_mm * 3, 0.1)
+                ]
 
         # Фильтр по допускам
         if len(candidates) > 1:
@@ -1560,6 +1561,72 @@ def row_priority_order(
     return [index for _, _, index in priorities]
 
 
+def save_fail_documents(
+    ir,
+    part,
+    drawing,
+    output_part: Path,
+    output_drawing: Path,
+    original_part: Path,
+    model_dir: Path,
+) -> tuple[Path, Path]:
+    fail_part = model_dir / f"{original_part.stem}_fail.ipt"
+    fail_drawing = fail_part.with_suffix(".idw")
+
+    # Если старые fail-файлы уже есть, пробуем удалить
+    for p in (fail_part, fail_drawing):
+        try:
+            if p.exists():
+                p.unlink()
+        except Exception:
+            logging.exception("Не удалось удалить старый файл: %s", p)
+
+    # Сначала сохраняем текущее состояние в рабочие updated-файлы
+    try:
+        part.Save()
+        drawing.Save()
+    except Exception:
+        logging.exception("Не удалось сохранить текущие документы перед fail-копией")
+
+    # Сохраняем деталь как fail-копию
+    try:
+        part.SaveAs(str(fail_part), True)
+        logging.info("Fail-деталь сохранена: %s", fail_part)
+    except Exception:
+        logging.exception("SaveAs fail-детали не удался, пробуем shutil.copy2")
+        try:
+            shutil.copy2(output_part, fail_part)
+        except Exception:
+            logging.exception("Не удалось скопировать fail-деталь")
+
+    # Для чертежа желательно временно переключить ссылку на fail-деталь,
+    # сохранить копию чертежа, затем вернуть ссылку обратно.
+    try:
+        ir.replace_drawing_reference(drawing, output_part, fail_part)
+
+        try:
+            drawing.SaveAs(str(fail_drawing), True)
+            logging.info("Fail-чертёж сохранён: %s", fail_drawing)
+        finally:
+            try:
+                ir.replace_drawing_reference(drawing, fail_part, output_part)
+            except Exception:
+                logging.exception("Не удалось вернуть ссылку чертежа на updated-деталь")
+
+    except Exception:
+        logging.exception(
+            "Не удалось корректно сохранить fail-чертёж с заменой ссылки, "
+            "делаем простую копию чертежа"
+        )
+
+        try:
+            shutil.copy2(output_drawing, fail_drawing)
+        except Exception:
+            logging.exception("Не удалось скопировать fail-чертёж")
+
+    return fail_part, fail_drawing
+
+
 def build_local_blocks(
     jacobian: np.ndarray,
     active_columns: Sequence[int],
@@ -1761,16 +1828,26 @@ def diagnose_coupled_dimensions(
     logging.info("=" * 80)
 
 
-def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], targets: list[dict[str, Any]], eps_mm: float,
-          max_iter: int, tolerance_mm: float, max_step_mm: float,
-          output_part: Path | None = None, output_drawing: Path | None = None,
-          original_part: Path | None = None,
-          monitor_dimensions: Sequence[dict[str, Any]] | None = None,
-          solve_report: dict[str, Any] | None = None,
-          max_integrity_failures: int = 2,
-          two_phase: bool = True,
-          max_active_params: int = 30,
-          ) -> tuple[np.ndarray, Any, Any, list[dict[str, Any]]]:
+def solve(
+    app: Any,
+    part: Any,
+    drawing: Any,
+    parameters: list[dict[str, Any]],
+    targets: list[dict[str, Any]],
+    eps_mm: float,
+    max_iter: int,
+    tolerance_mm: float,
+    max_step_mm: float,
+    output_part: Path | None = None,
+    output_drawing: Path | None = None,
+    original_part: Path | None = None,
+    monitor_dimensions: Sequence[dict[str, Any]] | None = None,
+    solve_report: dict[str, Any] | None = None,
+    max_integrity_failures: int = 2,
+    two_phase: bool = True,
+    max_active_params: int = 30,
+    iteration_callback=None,
+) -> tuple[np.ndarray, Any, Any, list[dict[str, Any]]]:
     """
     two_phase=True  — быстрый режим: фаза 1 (прямые параметры без возмущений),
                       фаза 2 (Якоби только для оставшихся).
@@ -1921,6 +1998,30 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
         raise RuntimeError("Не удалось измерить все размеры чертежа")
     initial_all_values = measure(dimension_records)
     last_good_all_values = initial_all_values.copy()
+    def _notify_iteration(stage: str, values: np.ndarray) -> None:
+        arr = np.asarray(values, dtype=float)
+
+        if solve_report is not None:
+            try:
+                solve_report.setdefault("iterations", []).append(
+                    {
+                        "stage": stage,
+                        "values": arr.copy(),
+                        "target_values": target_values.copy(),
+                        "target_min_values": target_min_values.copy(),
+                        "target_max_values": target_max_values.copy(),
+                    }
+                )
+            except Exception:
+                logging.exception("Не удалось сохранить итерацию в solve_report")
+
+        if iteration_callback is not None:
+            try:
+                iteration_callback(stage, arr.copy(), targets)
+            except Exception:
+                logging.exception("Ошибка iteration_callback")
+
+    _notify_iteration("00_initial", base)
     direct_parameter_by_row: dict[int, dict[str, Any]] = {}
 
     def current_score(values: np.ndarray) -> tuple[int, float, float, float]:
@@ -1929,9 +2030,13 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
         )
 
     def finish(values: np.ndarray):
+        values = np.asarray(values, dtype=float)
+
         restored = []
+
         for record in parameters:
             name = record["name"]
+
             if (
                 name in fixed_parameter_names
                 and name not in direct_discovered_names
@@ -1942,20 +2047,46 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                     record["param"].Expression = initial_parameter_expressions[name]
                     restored.append(name)
                 except Exception:
-                    logging.exception("Не удалось восстановить фиксированный параметр %s", name)
+                    logging.exception(
+                        "Не удалось восстановить фиксированный параметр %s",
+                        name,
+                    )
+
         if restored:
             rebuild(app, part, drawing)
             values = measure(target_dims)
-            logging.info("Восстановлены исходные значения фиксированных параметров: %s", ", ".join(restored))
+            values = np.asarray(values, dtype=float)
+
+            logging.info(
+                "Восстановлены исходные значения фиксированных параметров: %s",
+                ", ".join(restored),
+            )
+
+        try:
+            notify = _notify_iteration
+        except NameError:
+            notify = None
+
+        if callable(notify):
+            try:
+                notify("final", values)
+            except Exception:
+                logging.exception(
+                    "Не удалось отправить финальное уведомление итерации"
+                )
+
         if solve_report is not None:
             solve_report["initial_values"] = base.copy()
             solve_report["target_values"] = target_values.copy()
             solve_report["final_values"] = values.copy()
             solve_report["direct_by_row"] = dict(direct_parameter_by_row)
             solve_report["fixed_parameters"] = sorted(
-                fixed_parameter_names - direct_discovered_names - banned_parameter_names
+                fixed_parameter_names
+                - direct_discovered_names
+                - banned_parameter_names
             )
             solve_report["banned_parameters"] = sorted(banned_parameter_names)
+
         return values, part, drawing, parameters
 
     def all_targets_in_range(values: np.ndarray) -> bool:
@@ -2438,6 +2569,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
                 current = measure(target_dims)
 
         current = measure(target_dims)
+        _notify_iteration("phase1_result", current)
         if all_targets_in_range(current):
             logging.info("Все размеры в диапазонах после фазы 1")
             return finish(current)
@@ -2452,6 +2584,8 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
         current = measure(target_dims)
         residual = target_values - current
         iteration_start_score = current_score(current)
+
+        _notify_iteration(f"{iteration + 1:02d}_start", current)
 
         if all_targets_in_range(current):
             if not polish_mode:
@@ -2952,6 +3086,7 @@ def solve(app: Any, part: Any, drawing: Any, parameters: list[dict[str, Any]], t
             continue
         if candidate is not None:
             log_iteration_table(iteration + 1, candidate)
+            _notify_iteration(f"{iteration + 1:02d}_result", candidate)
         for record in parameters:
             record.pop("iteration_expression", None)
 
