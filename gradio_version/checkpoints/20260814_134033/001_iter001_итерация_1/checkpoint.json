@@ -1,0 +1,1078 @@
+{
+  "timestamp": "2026-08-14T13:44:46.482144",
+  "run_name": "20260814_134033",
+  "stage": "итерация 1",
+  "iteration": 1,
+  "config": {
+    "MODEL_DIR": "",
+    "APPLY_CHANGES": true,
+    "VISIBLE_INVENTOR": true,
+    "HYPERPARAM_TEST": false,
+    "AUTO_RESOLVE_AMBIGUOUS": true,
+    "SHEET_NAME": null,
+    "USE_TWO_PHASE": false,
+    "MAX_ACTIVE_PARAMS": 60,
+    "MATCH_TOL_MM": 0.02,
+    "RESULT_TOL_MM": 0.02,
+    "EPS_MM": 0.1,
+    "MAX_ITER": 5,
+    "MAX_PARAM_STEP_MM": 0.5,
+    "SHOW_TABLE_WINDOWS": true,
+    "SAVE_REPORTS": true,
+    "SAVE_REPORT_IMAGES": false
+  },
+  "model_dir": "C:\\Users\\buraa\\Desktop\\inventor_rebuild\\inventor_rebuild\\gradio_version\\Модели",
+  "original_part": "C:\\Users\\buraa\\Desktop\\inventor_rebuild\\inventor_rebuild\\gradio_version\\Модели\\FS-SM_DGdet_Slider_3.ipt",
+  "original_drawing": "C:\\Users\\buraa\\Desktop\\inventor_rebuild\\inventor_rebuild\\gradio_version\\Модели\\FS-SM_DGdet_Slider_3.idw",
+  "changes_path": "C:\\Users\\buraa\\Desktop\\inventor_rebuild\\inventor_rebuild\\gradio_version\\Модели\\Таблица.xlsx",
+  "output_part_name": "FS-SM_DGdet_Slider_3_updated.ipt",
+  "output_drawing_name": "FS-SM_DGdet_Slider_3_updated.idw",
+  "checkpoint_part_name": "checkpoint.ipt",
+  "checkpoint_drawing_name": "checkpoint.idw",
+  "hashes": {
+    "original_part": "fc0e1f11ad49cd97ac0b8f0db24c8e3831ae8a754aa73e353d8f48fa40e957c3",
+    "original_drawing": "3a1e57a927418f832b207bbeb3443d4c68338f3930d1d84daecdf1e761b01f60",
+    "changes": "3cba651a4acac44e24b9eb37392c84603117abfb420688693366daa907d9221c"
+  },
+  "targets": [
+    {
+      "source_index": 1,
+      "sheet": "Лист:1",
+      "view_name": "ВИД3",
+      "text": "16,7",
+      "unit": "mm",
+      "value_mm": 16.7,
+      "target_mm": 16.71,
+      "target_min_mm": 16.65,
+      "target_max_mm": 16.77,
+      "has_explicit_range": true,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "16,7"
+    },
+    {
+      "source_index": 0,
+      "sheet": "Лист:1",
+      "view_name": "ВИД3",
+      "text": "11,5",
+      "unit": "mm",
+      "value_mm": 11.500000000000004,
+      "target_mm": 11.46,
+      "target_min_mm": 11.45,
+      "target_max_mm": 11.47,
+      "has_explicit_range": true,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "11,5"
+    },
+    {
+      "source_index": 2,
+      "sheet": "Лист:1",
+      "view_name": "ВИД3",
+      "text": "56,8",
+      "unit": "mm",
+      "value_mm": 56.79999999999998,
+      "target_mm": 56.405,
+      "target_min_mm": 56.27,
+      "target_max_mm": 56.54,
+      "has_explicit_range": true,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "56,8"
+    },
+    {
+      "source_index": 7,
+      "sheet": "Лист:1",
+      "view_name": "ВИД3",
+      "text": "25",
+      "unit": "mm",
+      "value_mm": 24.999999999999982,
+      "target_mm": 25.05,
+      "target_min_mm": 24.95,
+      "target_max_mm": 25.150000000000002,
+      "has_explicit_range": false,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "25"
+    },
+    {
+      "source_index": 6,
+      "sheet": "Лист:1",
+      "view_name": "ВИД3",
+      "text": "24",
+      "unit": "mm",
+      "value_mm": 24.000000000000004,
+      "target_mm": 23.78,
+      "target_min_mm": 23.65,
+      "target_max_mm": 23.91,
+      "has_explicit_range": true,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "24"
+    },
+    {
+      "source_index": 10,
+      "sheet": "Лист:1",
+      "view_name": "ВИД1",
+      "text": "17,6",
+      "unit": "mm",
+      "value_mm": 17.549999999999972,
+      "target_mm": 17.775,
+      "target_min_mm": 17.72,
+      "target_max_mm": 17.83,
+      "has_explicit_range": true,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "17,6"
+    },
+    {
+      "source_index": 12,
+      "sheet": "Лист:1",
+      "view_name": "ВИД1",
+      "text": "18",
+      "unit": "mm",
+      "value_mm": 18.00279012843154,
+      "target_mm": 17.965,
+      "target_min_mm": 17.93,
+      "target_max_mm": 18.0,
+      "has_explicit_range": true,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "18"
+    },
+    {
+      "source_index": 11,
+      "sheet": "Лист:1",
+      "view_name": "ВИД1",
+      "text": "7",
+      "unit": "mm",
+      "value_mm": 7.000000000000002,
+      "target_mm": 6.885,
+      "target_min_mm": 6.8,
+      "target_max_mm": 6.97,
+      "has_explicit_range": true,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "7"
+    },
+    {
+      "source_index": 20,
+      "sheet": "Лист:1",
+      "view_name": "ВИД1",
+      "text": "R2",
+      "unit": "mm",
+      "value_mm": 1.9999999999999998,
+      "target_mm": 2.0,
+      "target_min_mm": 1.9,
+      "target_max_mm": 2.1,
+      "has_explicit_range": false,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "R2"
+    },
+    {
+      "source_index": 21,
+      "sheet": "Лист:1",
+      "view_name": "ВИД1",
+      "text": "R2,5",
+      "unit": "mm",
+      "value_mm": 2.4999999999999996,
+      "target_mm": 2.5,
+      "target_min_mm": 2.4,
+      "target_max_mm": 2.6,
+      "has_explicit_range": false,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "R2,5"
+    },
+    {
+      "source_index": 22,
+      "sheet": "Лист:1",
+      "view_name": "ВИД1",
+      "text": "R2,5",
+      "unit": "mm",
+      "value_mm": 2.5,
+      "target_mm": 2.5,
+      "target_min_mm": 2.4,
+      "target_max_mm": 2.6,
+      "has_explicit_range": false,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "R2,5"
+    },
+    {
+      "source_index": 16,
+      "sheet": "Лист:1",
+      "view_name": "ВИД1",
+      "text": "20°",
+      "unit": "deg",
+      "value_mm": 19.999999999999975,
+      "target_mm": 20.0,
+      "target_min_mm": 20.0,
+      "target_max_mm": 20.0,
+      "has_explicit_range": false,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "20°"
+    },
+    {
+      "source_index": 28,
+      "sheet": "Лист:1",
+      "view_name": "ВИД2",
+      "text": "R1 MAX",
+      "unit": "mm",
+      "value_mm": 1.0,
+      "target_mm": 1.0,
+      "target_min_mm": 0.9,
+      "target_max_mm": 1.1,
+      "has_explicit_range": false,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "R1 MAX"
+    },
+    {
+      "source_index": 14,
+      "sheet": "Лист:1",
+      "view_name": "ВИД1",
+      "text": "3,9",
+      "unit": "mm",
+      "value_mm": 3.8952376915247555,
+      "target_mm": 3.93,
+      "target_min_mm": 3.83,
+      "target_max_mm": 4.03,
+      "has_explicit_range": false,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "3,9"
+    },
+    {
+      "source_index": 15,
+      "sheet": "Лист:1",
+      "view_name": "ВИД1",
+      "text": "7,4",
+      "unit": "mm",
+      "value_mm": 7.409261855207365,
+      "target_mm": 7.4,
+      "target_min_mm": 7.300000000000001,
+      "target_max_mm": 7.5,
+      "has_explicit_range": false,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "7,4"
+    },
+    {
+      "source_index": 32,
+      "sheet": "Лист:1",
+      "view_name": "ВИД1",
+      "text": "R64 места",
+      "unit": "mm",
+      "value_mm": 5.999999999999998,
+      "target_mm": 6.0,
+      "target_min_mm": 5.9,
+      "target_max_mm": 6.1,
+      "has_explicit_range": false,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "R64 места"
+    },
+    {
+      "source_index": 33,
+      "sheet": "Лист:1",
+      "view_name": "ВИД1",
+      "text": "R104 места",
+      "unit": "mm",
+      "value_mm": 10.0,
+      "target_mm": 10.0,
+      "target_min_mm": 9.9,
+      "target_max_mm": 10.1,
+      "has_explicit_range": false,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "R104 места"
+    },
+    {
+      "source_index": 9,
+      "sheet": "Лист:1",
+      "view_name": "ВИД1",
+      "text": "45,5",
+      "unit": "mm",
+      "value_mm": 45.50000000000001,
+      "target_mm": 45.91,
+      "target_min_mm": 45.809999999999995,
+      "target_max_mm": 46.01,
+      "has_explicit_range": false,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "45,5"
+    },
+    {
+      "source_index": 4,
+      "sheet": "Лист:1",
+      "view_name": "ВИД1",
+      "text": "46,6",
+      "unit": "mm",
+      "value_mm": 46.60018286328964,
+      "target_mm": 46.565,
+      "target_min_mm": 46.53,
+      "target_max_mm": 46.6,
+      "has_explicit_range": true,
+      "tolerance_mm": [
+        0.2,
+        0.0
+      ],
+      "label": "46,6"
+    },
+    {
+      "source_index": 8,
+      "sheet": "Лист:1",
+      "view_name": "ВИД1",
+      "text": "54",
+      "unit": "mm",
+      "value_mm": 54.0,
+      "target_mm": 54.295,
+      "target_min_mm": 54.25,
+      "target_max_mm": 54.34,
+      "has_explicit_range": true,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "54"
+    },
+    {
+      "source_index": 49,
+      "sheet": "Лист:1",
+      "view_name": "Лист:1",
+      "text": "12",
+      "unit": "mm",
+      "value_mm": 12.00000000000001,
+      "target_mm": 11.815,
+      "target_min_mm": 11.69,
+      "target_max_mm": 11.94,
+      "has_explicit_range": true,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "12"
+    },
+    {
+      "source_index": 5,
+      "sheet": "Лист:1",
+      "view_name": "ВИД1",
+      "text": "9,8",
+      "unit": "mm",
+      "value_mm": 9.799999999999986,
+      "target_mm": 9.61,
+      "target_min_mm": 9.38,
+      "target_max_mm": 9.84,
+      "has_explicit_range": true,
+      "tolerance_mm": [
+        0.5,
+        0.0
+      ],
+      "label": "9,8"
+    },
+    {
+      "source_index": 17,
+      "sheet": "Лист:1",
+      "view_name": "ВИД1",
+      "text": "16",
+      "unit": "mm",
+      "value_mm": 16.000000000000007,
+      "target_mm": 15.915000000000001,
+      "target_min_mm": 15.66,
+      "target_max_mm": 16.17,
+      "has_explicit_range": true,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "16"
+    },
+    {
+      "source_index": 13,
+      "sheet": "Лист:1",
+      "view_name": "ВИД1",
+      "text": "7,8",
+      "unit": "mm",
+      "value_mm": 7.749999999999986,
+      "target_mm": 7.87,
+      "target_min_mm": 7.7700000000000005,
+      "target_max_mm": 7.97,
+      "has_explicit_range": false,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "7,8"
+    },
+    {
+      "source_index": 27,
+      "sheet": "Лист:1",
+      "view_name": "ВИД2",
+      "text": "R0,5",
+      "unit": "mm",
+      "value_mm": 0.5,
+      "target_mm": 0.5,
+      "target_min_mm": 0.4,
+      "target_max_mm": 0.6,
+      "has_explicit_range": false,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "R0,5"
+    },
+    {
+      "source_index": 29,
+      "sheet": "Лист:1",
+      "view_name": "ВИД4",
+      "text": "R1 MAX",
+      "unit": "mm",
+      "value_mm": 0.9999999999999998,
+      "target_mm": 0.7,
+      "target_min_mm": 0.6,
+      "target_max_mm": 0.7999999999999999,
+      "has_explicit_range": false,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "R1 MAX"
+    },
+    {
+      "source_index": 26,
+      "sheet": "Лист:1",
+      "view_name": "ВИД2",
+      "text": "24",
+      "unit": "mm",
+      "value_mm": 23.999999999999993,
+      "target_mm": 23.705,
+      "target_min_mm": 23.58,
+      "target_max_mm": 23.83,
+      "has_explicit_range": true,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "24"
+    },
+    {
+      "source_index": 19,
+      "sheet": "Лист:1",
+      "view_name": "ВИД4",
+      "text": "14",
+      "unit": "mm",
+      "value_mm": 14.000000000000012,
+      "target_mm": 13.975,
+      "target_min_mm": 13.95,
+      "target_max_mm": 14.0,
+      "has_explicit_range": true,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "14"
+    },
+    {
+      "source_index": 30,
+      "sheet": "Лист:1",
+      "view_name": "ВИД4",
+      "text": "R0,5",
+      "unit": "mm",
+      "value_mm": 0.5000000000000002,
+      "target_mm": 0.5,
+      "target_min_mm": 0.4,
+      "target_max_mm": 0.6,
+      "has_explicit_range": false,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "R0,5"
+    },
+    {
+      "source_index": 36,
+      "sheet": "Лист:1",
+      "view_name": "А",
+      "text": "R1",
+      "unit": "mm",
+      "value_mm": 1.0,
+      "target_mm": 0.7,
+      "target_min_mm": 0.6,
+      "target_max_mm": 0.7999999999999999,
+      "has_explicit_range": false,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "R1"
+    },
+    {
+      "source_index": 3,
+      "sheet": "Лист:1",
+      "view_name": "ВИД4",
+      "text": "5",
+      "unit": "mm",
+      "value_mm": 5.000000000000009,
+      "target_mm": 4.975,
+      "target_min_mm": 4.95,
+      "target_max_mm": 5.0,
+      "has_explicit_range": true,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "5"
+    },
+    {
+      "source_index": 18,
+      "sheet": "Лист:1",
+      "view_name": "ВИД4",
+      "text": "4",
+      "unit": "mm",
+      "value_mm": 3.999999999999999,
+      "target_mm": 4.140000000000001,
+      "target_min_mm": 4.04,
+      "target_max_mm": 4.24,
+      "has_explicit_range": true,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "4"
+    },
+    {
+      "source_index": 42,
+      "sheet": "Лист:1",
+      "view_name": "А",
+      "text": "R2,6",
+      "unit": "mm",
+      "value_mm": 2.6000000000000068,
+      "target_mm": 2.5,
+      "target_min_mm": 2.4,
+      "target_max_mm": 2.6,
+      "has_explicit_range": false,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "R2,6"
+    },
+    {
+      "source_index": 38,
+      "sheet": "Лист:1",
+      "view_name": "А",
+      "text": "R2",
+      "unit": "mm",
+      "value_mm": 2.0,
+      "target_mm": 2.0,
+      "target_min_mm": 1.9,
+      "target_max_mm": 2.1,
+      "has_explicit_range": false,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "R2"
+    },
+    {
+      "source_index": 37,
+      "sheet": "Лист:1",
+      "view_name": "А",
+      "text": "R1",
+      "unit": "mm",
+      "value_mm": 1.0,
+      "target_mm": 1.0,
+      "target_min_mm": 0.9,
+      "target_max_mm": 1.1,
+      "has_explicit_range": false,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "R1"
+    },
+    {
+      "source_index": 40,
+      "sheet": "Лист:1",
+      "view_name": "А",
+      "text": "R11",
+      "unit": "mm",
+      "value_mm": 11.047021094735648,
+      "target_mm": 11.0,
+      "target_min_mm": 10.9,
+      "target_max_mm": 11.1,
+      "has_explicit_range": false,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "R11"
+    },
+    {
+      "source_index": 43,
+      "sheet": "Лист:1",
+      "view_name": "А",
+      "text": "R1",
+      "unit": "mm",
+      "value_mm": 1.0,
+      "target_mm": 1.0,
+      "target_min_mm": 0.9,
+      "target_max_mm": 1.1,
+      "has_explicit_range": false,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "R1"
+    },
+    {
+      "source_index": 35,
+      "sheet": "Лист:1",
+      "view_name": "А",
+      "text": "R0,5",
+      "unit": "mm",
+      "value_mm": 0.5,
+      "target_mm": 0.5,
+      "target_min_mm": 0.4,
+      "target_max_mm": 0.6,
+      "has_explicit_range": false,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "R0,5"
+    },
+    {
+      "source_index": 44,
+      "sheet": "Лист:1",
+      "view_name": "А",
+      "text": "R1",
+      "unit": "mm",
+      "value_mm": 1.0,
+      "target_mm": 1.0,
+      "target_min_mm": 0.9,
+      "target_max_mm": 1.1,
+      "has_explicit_range": false,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "R1"
+    },
+    {
+      "source_index": 39,
+      "sheet": "Лист:1",
+      "view_name": "А",
+      "text": "R2",
+      "unit": "mm",
+      "value_mm": 1.9999999999999998,
+      "target_mm": 2.0,
+      "target_min_mm": 1.9,
+      "target_max_mm": 2.1,
+      "has_explicit_range": false,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "R2"
+    },
+    {
+      "source_index": 41,
+      "sheet": "Лист:1",
+      "view_name": "А",
+      "text": "R2",
+      "unit": "mm",
+      "value_mm": 1.9999999999999998,
+      "target_mm": 2.0,
+      "target_min_mm": 1.9,
+      "target_max_mm": 2.1,
+      "has_explicit_range": false,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "R2"
+    },
+    {
+      "source_index": 47,
+      "sheet": "Лист:1",
+      "view_name": "А",
+      "text": "15,4",
+      "unit": "mm",
+      "value_mm": 15.399999999999991,
+      "target_mm": 15.34,
+      "target_min_mm": 15.24,
+      "target_max_mm": 15.44,
+      "has_explicit_range": false,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "15,4"
+    },
+    {
+      "source_index": 46,
+      "sheet": "Лист:1",
+      "view_name": "А",
+      "text": "3,6",
+      "unit": "mm",
+      "value_mm": 3.6034553168423855,
+      "target_mm": 3.63,
+      "target_min_mm": 3.53,
+      "target_max_mm": 3.73,
+      "has_explicit_range": false,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "3,6"
+    },
+    {
+      "source_index": 48,
+      "sheet": "Лист:1",
+      "view_name": "А",
+      "text": "7,5",
+      "unit": "mm",
+      "value_mm": 7.5,
+      "target_mm": 7.68,
+      "target_min_mm": 7.58,
+      "target_max_mm": 7.779999999999999,
+      "has_explicit_range": false,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "7,5"
+    },
+    {
+      "source_index": 45,
+      "sheet": "Лист:1",
+      "view_name": "А",
+      "text": "20°",
+      "unit": "deg",
+      "value_mm": 19.999999999999712,
+      "target_mm": 19.833333333333332,
+      "target_min_mm": 19.833333333333332,
+      "target_max_mm": 19.833333333333332,
+      "has_explicit_range": false,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "20°"
+    },
+    {
+      "source_index": 25,
+      "sheet": "Лист:1",
+      "view_name": "Б",
+      "text": "5,5",
+      "unit": "mm",
+      "value_mm": 5.499999999999972,
+      "target_mm": 5.484999999999999,
+      "target_min_mm": 5.47,
+      "target_max_mm": 5.5,
+      "has_explicit_range": true,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "5,5"
+    },
+    {
+      "source_index": 34,
+      "sheet": "Лист:1",
+      "view_name": "Б",
+      "text": "R0,5",
+      "unit": "mm",
+      "value_mm": 0.5,
+      "target_mm": 0.5,
+      "target_min_mm": 0.4,
+      "target_max_mm": 0.6,
+      "has_explicit_range": false,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "R0,5"
+    },
+    {
+      "source_index": 51,
+      "sheet": "Лист:1",
+      "view_name": "Б",
+      "text": "2°по контуру",
+      "unit": "deg",
+      "value_mm": 1.999999999999765,
+      "target_mm": 0.7833333333333334,
+      "target_min_mm": 0.4,
+      "target_max_mm": 1.1666666666666667,
+      "has_explicit_range": true,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "2°по контуру"
+    },
+    {
+      "source_index": 24,
+      "sheet": "Лист:1",
+      "view_name": "Б",
+      "text": "2",
+      "unit": "mm",
+      "value_mm": 2.0000000000000284,
+      "target_mm": 2.04,
+      "target_min_mm": 2.03,
+      "target_max_mm": 2.05,
+      "has_explicit_range": true,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "2"
+    },
+    {
+      "source_index": 53,
+      "sheet": "Лист:1",
+      "view_name": "ВИД1",
+      "text": "R13 места",
+      "unit": "mm",
+      "value_mm": 1.016851026106011,
+      "target_mm": 1.0,
+      "target_min_mm": 0.9,
+      "target_max_mm": 1.1,
+      "has_explicit_range": false,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "R13 места"
+    },
+    {
+      "source_index": 23,
+      "sheet": "Лист:1",
+      "view_name": "Лист:1",
+      "text": "11,9",
+      "unit": "mm",
+      "value_mm": 11.895237691524754,
+      "target_mm": 11.705,
+      "target_min_mm": 11.66,
+      "target_max_mm": 11.75,
+      "has_explicit_range": true,
+      "tolerance_mm": [
+        0.0,
+        0.0
+      ],
+      "label": "11,9"
+    }
+  ],
+  "values": [
+    16.709999999999997,
+    11.460504702000005,
+    56.79999999999998,
+    25.050000000000008,
+    24.000000000000004,
+    17.774999999999963,
+    17.08992293277855,
+    6.885000000000003,
+    2.0,
+    2.4916666665,
+    2.4916666664999996,
+    20.000000000000068,
+    0.9999999999999999,
+    3.8923187580762786,
+    7.4810933478016395,
+    5.999999955,
+    10.0,
+    45.50000000000001,
+    46.56500000190569,
+    54.29500000000001,
+    12.00000000000001,
+    9.799999999999969,
+    15.999999909999989,
+    7.870000000000008,
+    0.5,
+    1.000817236023209,
+    24.000000000000004,
+    13.975000000000009,
+    0.5,
+    0.7,
+    4.983333333000015,
+    4.139999999999997,
+    2.5,
+    1.9999999999999998,
+    1.0,
+    11.000154088774796,
+    0.9501664009999999,
+    0.5,
+    1.0,
+    1.9999999999999998,
+    2.0,
+    15.399999999999991,
+    3.6034553168423855,
+    7.680000000000007,
+    20.00000000000001,
+    5.484999999999971,
+    0.49999999999999994,
+    1.4998591309999973,
+    1.999999999999993,
+    0.9999999772485573,
+    11.921770302076284
+  ],
+  "parameter_expressions": {
+    "d102": "5 мм",
+    "d103": "10 мм",
+    "d106": "6.885000000 мм",
+    "d108": "2.500000000 мм",
+    "d109": "0.950166401 мм",
+    "d11": "10.000000000 мм",
+    "d118": "0.987250916 мм",
+    "d119": "0.5 мм",
+    "d12": "9.8 мм",
+    "d123": "1 мм",
+    "d125": "0.700000000 мм",
+    "d128": "0.5 мм",
+    "d129": "0.5 мм",
+    "d130": "3 мм",
+    "d131": "1 мм",
+    "d132": "4 мм",
+    "d133": "2.987724690 мм",
+    "d144": "1.499859131 град",
+    "d145": "10 мм",
+    "d146": "1.999989682 град",
+    "d147": "0.500000000 мм",
+    "d148": "2 мм",
+    "d16": "4.000000045 мм",
+    "d22": "15.4 мм",
+    "d25": "7.680000000 мм",
+    "d29": "2.001874471 мм",
+    "d30": "2.001115237 мм",
+    "d45": "15.4 мм",
+    "d51": "2 мм",
+    "d56": "4.140000000 мм",
+    "d58": "1 мм",
+    "d65": "5 мм",
+    "d69": "4.983333333 мм",
+    "d7": "24 мм",
+    "d70": "25.050000000 мм",
+    "d8": "54.295000000 мм",
+    "d80": "3.970548456 мм",
+    "d85": "2.987752351 мм",
+    "d87": "2 мм",
+    "d88": "1 мм",
+    "d89": "0.5 мм",
+    "d9": "11.460504702 мм",
+    "d90": "0.5 мм",
+    "d91": "20 град",
+    "d93": "2 мм",
+    "d138": "17.966438430 мм",
+    "d27": "17.975965577 мм",
+    "d21": "11.9 мм",
+    "d40": "11.822500000 мм",
+    "d152": "46.6 мм",
+    "d77": "11.408561570 мм",
+    "d28": "5.123869144 мм",
+    "d105": "2.751934572 мм",
+    "d154": "0.135009282 мм",
+    "d155": "0.134908578 мм",
+    "d156": "0.3 мм",
+    "d157": "0.3 мм",
+    "d71": "17.010000000 мм",
+    "d75": "15.0 мм",
+    "d99": "23.5 мм",
+    "d23": "44.8 мм",
+    "d24": "8.5 мм",
+    "d100": "26.5 мм",
+    "d76": "20.0 мм",
+    "d10": "0.0 град",
+    "d112": "0.0 град",
+    "d117": "0.0 град",
+    "d121": "0.0 град",
+    "d137": "0.0 град",
+    "d140": "0.0 град",
+    "d142": "0.0 град",
+    "d15": "0.0 град",
+    "d150": "0.0 град",
+    "d18": "0.0 град",
+    "d20": "0.0 град",
+    "d50": "0.0 град",
+    "d57": "0.0 град",
+    "d59": "0 град",
+    "d72": "0.0 град",
+    "d79": "0.0 град",
+    "d86": "0.0 град",
+    "d97": "0.0 град",
+    "d151": "27.5 мм",
+    "d153": "32.8 мм",
+    "d101": "16.5 мм * 2 бр",
+    "d13": "35.7 мм",
+    "d32": "45 град"
+  },
+  "fixed_parameters": [
+    "d102",
+    "d103",
+    "d119",
+    "d123",
+    "d129",
+    "d131",
+    "d132",
+    "d145",
+    "d148",
+    "d152",
+    "d156",
+    "d157",
+    "d21",
+    "d22",
+    "d58",
+    "d65",
+    "d75",
+    "d76",
+    "d87",
+    "d90"
+  ],
+  "banned_parameters": [
+    "d130",
+    "d45",
+    "d7",
+    "d93"
+  ],
+  "direct_discovered_names": [],
+  "direct_parameter_by_row": {}
+}

@@ -1,0 +1,3 @@
+{"timestamp": "2026-08-18T16:22:12.812743", "stage": "report_saved", "payload": {"name": "01_parsing_report"}}
+{"timestamp": "2026-08-18T16:22:12.813462", "stage": "preprocess_report_saved", "payload": {}}
+{"timestamp": "2026-08-18T16:22:13.632695", "stage": "checkpoint", "payload": {"tag": "baseline"}}
