@@ -1,0 +1,12 @@
+{"timestamp": "2026-08-20T11:27:13.313500", "stage": "report_saved", "payload": {"name": "01_parsing_report"}}
+{"timestamp": "2026-08-20T11:27:13.314508", "stage": "preprocess_report_saved", "payload": {}}
+{"timestamp": "2026-08-20T11:27:15.143085", "stage": "checkpoint", "payload": {"tag": "baseline"}}
+{"timestamp": "2026-08-20T11:27:15.314416", "stage": "logic_start", "payload": {"active_params": 123, "active_targets": 100}}
+{"timestamp": "2026-08-20T11:27:42.668494", "stage": "probe_single", "payload": {"param": "d8"}}
+{"timestamp": "2026-08-20T11:27:59.231714", "stage": "probe_single", "payload": {"param": "d9"}}
+{"timestamp": "2026-08-20T11:30:55.439066", "stage": "probe_single", "payload": {"param": "d11"}}
+{"timestamp": "2026-08-20T11:34:01.486597", "stage": "probe_single", "payload": {"param": "d102"}}
+{"timestamp": "2026-08-20T11:37:11.273226", "stage": "probe_single", "payload": {"param": "d103"}}
+{"timestamp": "2026-08-20T11:40:31.024119", "stage": "probe_single", "payload": {"param": "d114"}}
+{"timestamp": "2026-08-20T11:43:59.913150", "stage": "probe_single", "payload": {"param": "d231"}}
+{"timestamp": "2026-08-20T11:47:51.677971", "stage": "probe_single", "payload": {"param": "d256"}}

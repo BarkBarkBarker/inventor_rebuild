@@ -74,6 +74,8 @@ class ModelParameter:
     dependencies: list[str] = field(default_factory=list)
     referenced_by: list[str] = field(default_factory=list)
 
+    blacklist_kind: str = ""   # "model" | "drawing" | ""
+
     owner: str = ""
 
     status: str = "active"
@@ -105,7 +107,7 @@ class TargetDimension:
 
     has_explicit_range: bool = False
 
-    
+    failure_category: str = ""  # "no_influence" | "model_break" | "drawing_break" | "conflict"
 
     weight: float = 1.0
     status: str = "active"
@@ -1604,54 +1606,71 @@ def prepare(
     match_tol: float = 0.02,
     auto_resolve: bool = True,
     default_range_mm: float = 0.02,
+    table_index: int | None = None,  # добавить параметр
 ) -> tuple[PreprocessResult, InventorSession]:
     part_path, drawing_path, table_path = InventorSession.find_input_files(folder)
-
     logging.info("Деталь: %s", part_path)
     logging.info("Чертёж: %s", drawing_path)
     logging.info("Таблица: %s", table_path)
-
+    
     session = InventorSession(
         part_path=part_path,
         drawing_path=drawing_path,
         table_path=table_path,
         visible=visible,
     )
-
     session.open()
-
+    
     parameters = session.list_parameters()
     drawing_dims = session.read_drawing_dimensions()
-
-    table_rows = tm.process_table(
+    
+    # Парсим таблицу с поддержкой нескольких таблиц
+    table_rows, all_tables = tm.process_table(
         table_path,
         default_range_mm=default_range_mm,
+        table_index=table_index,
     )
-
+    
+    # Сохраняем информацию о таблицах в сессии для будущего использования
+    session.measurement_tables = all_tables
+    
+    # Выводим информацию о найденных таблицах
+    if len(all_tables) > 1:
+        logging.info("Найдено несколько таблиц замеров:")
+        for i, table_info in enumerate(all_tables):
+            marker = " ← выбрана" if table_info == all_tables[-1] else ""
+            logging.info(
+                "  [%d] %s%s",
+                i,
+                table_info.title,
+                marker,
+            )
+            if table_info.metadata:
+                for key, value in table_info.metadata.items():
+                    logging.info("      %s: %s", key, value)
+    
     match_results = tm.match_table_and_drawing(
         table_rows,
         drawing_dims,
         tol_mm=match_tol,
         auto_resolve_ambiguous=auto_resolve,
     )
-
+    
     targets = _build_targets(
         table_rows,
         drawing_dims,
         match_results,
         match_tol,
     )
-
+    
     _build_dimension_parameter_links(
         parameters,
         targets,
         match_tol,
     )
-
-    session.debug_dump_taper_candidates()
-    session.freeze_suspected_tapers(parameters, targets)
+    
     _screen_parameters(parameters, targets)
-
+    
     result = PreprocessResult(
         part_path=part_path,
         drawing_path=drawing_path,
@@ -1666,7 +1685,7 @@ def prepare(
         baseline_feature_state=session.baseline_feature_state,
         messages=[],
     )
-
+    
     return result, session
 
 
@@ -1682,9 +1701,13 @@ def main() -> int:
     parser.add_argument("--visible", action="store_true", help="Показывать Inventor")
     parser.add_argument("--tol", type=float, default=0.02, help="Допуск сопоставления")
     parser.add_argument("--auto-resolve", action="store_true", help="Разрешать неоднозначности")
+    parser.add_argument(
+        "--table-index",
+        type=int,
+        default=None,
+        help="Индекс таблицы замеров (по умолчанию - последняя)",
+    )
     args = parser.parse_args()
-
-    print(args.visible)
     
     import logic
     import postprocessing

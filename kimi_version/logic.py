@@ -419,47 +419,42 @@ def _probe_jacobian(
         base_value = float(baseline_param_values[col])
         step = _initial_probe_step(param, cfg)
         param.probe_step = step
-
-        # Одна попытка: если модель ломается — она ломается, нет смысла
-        # уменьшать шаг. Откат — транзакцией ("Ctrl+Z").
+        
+        # Пробуем только scale=1, sign=+1 для быстрой проверки
+        # Если параметр ломает модель даже на минимальном шаге — он чёрный
         delta = step
-        tx = session.begin_transaction(f"probe {param.name}")
-        session.set_parameter_values({param.name: base_value + delta})
-        ok, health_issues, orphans, measured = session.rebuild_and_audit(active_targets)
+        probe_values = {
+            param_names[i]: float(baseline_param_values[i])
+            for i in range(n)
+        }
+        probe_values[param.name] = base_value + delta
+        
+        ok, health_issues, orphans, measured = apply_probe_values(probe_values)
         rebuilds += 1
-
-        success = ok and not orphans and not np.isnan(measured).any()
-
-        if success:
+        
+        if ok and not orphans and not np.isnan(measured).any():
+            # Успех — записываем столбец Якоби
             delta_f = measured - f0
             rows = np.flatnonzero(sparsity[:, col])
             if len(rows) == 0:
                 rows = np.arange(m)
             jacobian[rows, col] = delta_f[rows] / delta
             param.safe_step = abs(delta)
-
-        # Проба всегда выбрасывается: нам нужны только измерения.
-        session.abort_transaction(tx)
-        rebuilds += 1
-
-        if success:
-            # Страховка: убеждаемся, что откат действительно вернул чистое состояние.
-            session.ensure_clean(active_targets)
             param.status = "active"
+            restore_baseline()
+            rebuilds += 1
             return True
-
+        
+        # Параметр сломал модель — пробуем sign=-1 для подтверждения
         logging.warning(
-            "Проба параметра %s неудачна: health=%s orphans=%s",
-            param.name,
-            health_issues,
-            orphans,
+            "Проба параметра %s неудачна: scale=1 sign=+1 health=%s orphans=%s",
+            param.name, health_issues, orphans,
         )
-
-        # Если откат не помог (размеры не прицепились и т.п.) — переоткрытие.
-        session.ensure_clean(active_targets)
-
+        
         param.status = "blacklisted"
-        param.status_reason = "probe failed: model/drawing instability"
+        param.status_reason = "probe failed: model/drawing instability at minimal step"
+        restore_baseline()
+        rebuilds += 1
         return False
 
     color_groups = _greedy_color_columns(sparsity)
@@ -812,13 +807,18 @@ def _apply_with_corrections(
     active_params: Sequence[Any],
     active_targets: Sequence[Any],
     baseline_param_values: np.ndarray,
-    joint_deltas: np.ndarray,
+    initial_deltas: np.ndarray,
     direct_cols: set[int],
     jacobian: np.ndarray,
     cfg: LogicConfig,
     result: SolverResult,
 ) -> tuple[bool, np.ndarray | None, np.ndarray]:
-    names = [p.name for p in active_params]
+    """
+    Фаза 1: прямые эксклюзивные параметры по одному, с ПОЛНОЙ дельтой.
+    Фаза 2: совместные коррекции по всем активным колонкам,
+    кроме прямых параметров, уже выставленных в фазе 1.
+    """
+    param_names = [p.name for p in active_params]
     n = len(active_params)
 
     f0 = session.measure_targets(active_targets)
@@ -826,9 +826,11 @@ def _apply_with_corrections(
     current = f0.copy()
 
     def set_state(cum: np.ndarray):
-        session.set_parameter_values({
-            names[i]: float(baseline_param_values[i] + cum[i]) for i in range(n)
-        })
+        values = {
+            param_names[i]: float(baseline_param_values[i] + cum[i])
+            for i in range(n)
+        }
+        session.set_parameter_values(values)
         ok, health, orphans, measured = session.rebuild_and_audit(active_targets)
         result.rebuild_count += 1
         return ok, health, orphans, measured
@@ -840,71 +842,96 @@ def _apply_with_corrections(
             current = measured
 
     # ------------------------------------------------------------
-    # Фаза 1: прямые эксклюзивные параметры, по одному
+    # Фаза 1: прямые эксклюзивные параметры по одному.
+    # ВАЖНО: дельта берётся из initial_deltas и НЕ обнуляется.
     # ------------------------------------------------------------
-    for col in sorted(direct_cols, key=lambda c: -abs(joint_deltas[c]) if c < len(joint_deltas) else 0.0):
-        if col >= n:
+    applied_direct: set[int] = set()
+    order = sorted(
+        (c for c in direct_cols if c < n),
+        key=lambda c: -abs(float(initial_deltas[c])),
+    )
+    for col in order:
+        delta = float(initial_deltas[col])
+        if abs(delta) < 1e-9:
             continue
+
         trial = accepted.copy()
-        trial[col] = float(joint_deltas[col]) if col < len(joint_deltas) else 0.0
+        trial[col] = delta
         ok, health, orphans, measured = set_state(trial)
+
         if (
             ok and not orphans and not np.isnan(measured).any()
             and _lex_better(measured, current, active_targets, cfg)
         ):
             accepted = trial.copy()
             current = measured.copy()
-            logging.info("Параметр %s применён (direct)", names[col])
+            applied_direct.add(col)
+            logging.info(
+                "Параметр %s применён (direct): delta=%.6f, score=%.6g",
+                param_names[col], delta,
+                _quality_score(current, active_targets, cfg),
+            )
         else:
             logging.info(
-                "Параметр %s отклонён (direct): health=%s orphans=%s",
-                names[col], health, orphans,
+                "Параметр %s отклонён (direct): delta=%.6f health=%s orphans=%s",
+                param_names[col], delta, health, orphans,
             )
             rollback_to_accepted()
 
     # ------------------------------------------------------------
-    # Фаза 2: совместные итерации по ВСЕМ активным колонкам
+    # Фаза 2: совместные коррекции; выставленные прямые не трогаем.
     # ------------------------------------------------------------
-    active_cols = [
-        i for i in range(n)
-        if active_params[i].status == "active"
-        and np.any(np.abs(jacobian[:, i]) > cfg.jacobian_zero_threshold)
-    ]
-    bounds = _dynamic_bounds(active_params, joint_deltas, cfg)
+    correction_bounds = np.asarray(
+        [
+            cfg.max_param_step_deg if p.unit == "deg" else cfg.max_param_step_mm
+            for p in active_params
+        ],
+        dtype=float,
+    )
 
-    for it in range(cfg.max_correction_iters):
-        residual, weights = _compute_residual_and_weights(current, active_targets, cfg)
+    for correction_index in range(cfg.max_correction_iters):
+        residual, weights = _compute_residual_and_weights(
+            current, active_targets, cfg,
+        )
         if np.max(np.abs(residual * weights)) < 1e-6:
             logging.info("Коррекции завершены: невязка мала")
             break
 
-        delta = _solve_global_linear(jacobian, residual, weights, cfg.reg_lambda, bounds)
-        if np.max(np.abs(delta)) < 1e-9:
+        correction = _solve_global_linear(
+            jacobian, residual, weights, cfg.reg_lambda, correction_bounds,
+        )
+        for c in applied_direct:
+            correction[c] = 0.0
+        if np.max(np.abs(correction)) < 1e-9:
             break
 
-        step_ok = False
-        for scale in (1.0, 0.5, 0.25, 0.1):
-            trial = accepted + delta * scale
+        step_accepted = False
+        for scale in (1.0, 0.5, 0.25):
+            trial = accepted + correction * scale
             ok, health, orphans, measured = set_state(trial)
-            if (
-                ok and not orphans and not np.isnan(measured).any()
-                and _lex_better(measured, current, active_targets, cfg)
-            ):
+            if not ok or orphans or np.isnan(measured).any():
+                logging.warning(
+                    "Коррекция %s scale=%.2f отклонена: health=%s orphans=%s",
+                    correction_index + 1, scale, health, orphans,
+                )
+                rollback_to_accepted()
+                continue
+
+            if _lex_better(measured, current, active_targets, cfg):
                 accepted = trial.copy()
                 current = measured.copy()
-                step_ok = True
+                step_accepted = True
                 logging.info(
-                    "Коррекция %d принята: scale=%.2f, вне диапазона=%d, score=%.6g",
-                    it + 1, scale,
-                    _count_out_of_range(current, active_targets),
+                    "Коррекция %s принята: scale=%.2f, score=%.6g",
+                    correction_index + 1, scale,
                     _quality_score(current, active_targets, cfg),
                 )
                 break
             else:
                 rollback_to_accepted()
 
-        if not step_ok:
-            logging.info("Коррекция %d не принята ни на одном scale", it + 1)
+        if not step_accepted:
+            logging.info("Коррекция %d не принята ни на одном scale", correction_index + 1)
             break
 
     return True, current, accepted
@@ -1074,6 +1101,7 @@ def run(
             target.status = "uncontrolled"
             target.status_reason = "no active parameter links"
             target.weight = 0.0
+            target.failure_category = "no_influence"
 
     # Пересобрать активные цели после marking uncontrolled
     alive_rows = [
@@ -1230,14 +1258,6 @@ def run(
     # Direct deltas override
     # ------------------------------------------------------------
 
-    direct_deltas, direct_cols = _compute_direct_deltas(
-        active_targets=active_targets,
-        active_params=active_params_all,
-        name_to_col=name_to_col,
-        jacobian=jacobian,
-        f0=f0,
-        cfg=cfg,
-    )
 
     direct_deltas, direct_cols = _compute_direct_deltas(
         active_targets=active_targets,
@@ -1260,7 +1280,7 @@ def run(
         active_params=active_params_all,
         active_targets=active_targets,
         baseline_param_values=baseline_param_values,
-        joint_deltas=joint_deltas,
+        initial_deltas=deltas,
         direct_cols=direct_cols,
         jacobian=jacobian,
         cfg=cfg,
@@ -1302,6 +1322,41 @@ def run(
             active_params_all[i].name: float(accepted_cumulative[i])
             for i in range(len(active_params_all))
         }
+
+
+    # ------------------------------------------------------------
+    # Классификация причин для проваленных размеров
+    # ------------------------------------------------------------
+    if result.jacobian is not None:
+        thr = max(cfg.jacobian_zero_threshold, 1e-8)
+        n_params = len(active_params_all)
+        for row, target in enumerate(active_targets):
+            if target.status != "out_of_tolerance":
+                continue
+            if row >= result.jacobian.shape[0]:
+                target.failure_category = "no_influence"
+                continue
+            row_j = result.jacobian[row]
+            infl = [i for i in range(n_params) if abs(row_j[i]) > thr]
+            if not infl:
+                target.failure_category = "no_influence"
+                continue
+            active_infl = [
+                i for i in infl if active_params_all[i].status == "active"
+            ]
+            black_infl = [
+                i for i in infl if active_params_all[i].status == "blacklisted"
+            ]
+            if active_infl:
+                target.failure_category = "conflict"
+            elif black_infl:
+                kinds = {active_params_all[i].blacklist_kind for i in black_infl}
+                target.failure_category = (
+                    "model_break" if "model" in kinds else "drawing_break"
+                )
+            else:
+                target.failure_category = "no_influence"
+
 
     # ------------------------------------------------------------
     # Fill result

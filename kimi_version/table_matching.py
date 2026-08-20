@@ -206,6 +206,15 @@ class MatchResult:
     candidates: list[MatchCandidate] = field(default_factory=list)
 
 
+@dataclass
+class MeasurementTableInfo:
+    """Информация о таблице замеров."""
+    index: int  # индекс таблицы в файле (0, 1, 2...)
+    header_row: int  # строка с заголовком "Данные контрольных замеров..."
+    data_start_row: int  # строка с данными (после заголовков столбцов)
+    metadata: dict[str, str] = field(default_factory=dict)  # служебная информация
+    title: str = ""  # полный заголовок таблицы
+
 # ============================================================
 # Вспомогательные текстовые функции
 # ============================================================
@@ -906,31 +915,106 @@ def process_table(
     path: str | Path,
     sheet_name: str | None = None,
     default_range_mm: float = 0.0,
-) -> list[TableRow]:
-    """Читает таблицу изменений и возвращает список TableRow."""
+    table_index: int | None = None,  # None = последняя таблица
+) -> tuple[list[TableRow], list[MeasurementTableInfo]]:
+    """
+    Читает таблицу изменений и возвращает список TableRow и информацию о найденных таблицах.
+    
+    Args:
+        path: путь к файлу
+        sheet_name: имя листа (None = первый лист)
+        default_range_mm: диапазон по умолчанию
+        table_index: индекс таблицы (None = последняя, 0 = первая, и т.д.)
+    
+    Returns:
+        tuple: (список TableRow, список MeasurementTableInfo)
+    """
     path = Path(path)
     raw_rows, source_sheet = _read_table_rows(path, sheet_name)
-    header_index, old_col, new_col, view_col = _find_table_header(raw_rows)
-
+    
+    # Находим все таблицы замеров
+    all_tables = _find_measurement_tables(raw_rows)
+    
+    if not all_tables:
+        # Fallback: если не нашли по паттернам, пробуем старый метод
+        logging.warning(
+            "Не найдены заголовки таблиц замеров. "
+            "Используем fallback-парсинг."
+        )
+        header_index, old_col, new_col, view_col = _find_table_header(raw_rows)
+        selected_table = MeasurementTableInfo(
+            index=0,
+            header_row=header_index,
+            data_start_row=header_index + 1,
+            metadata={},
+            title="Fallback table",
+        )
+        all_tables = [selected_table]
+        chosen_table = selected_table
+    else:
+        # Выбираем таблицу
+        if table_index is None:
+            # По умолчанию - последняя таблица
+            chosen_table = all_tables[-1]
+            logging.info(
+                "Найдено таблиц замеров: %d. Выбрана последняя: '%s'",
+                len(all_tables),
+                chosen_table.title,
+            )
+        elif 0 <= table_index < len(all_tables):
+            chosen_table = all_tables[table_index]
+            logging.info(
+                "Найдено таблиц замеров: %d. Выбрана таблица %d: '%s'",
+                len(all_tables),
+                table_index,
+                chosen_table.title,
+            )
+        else:
+            raise ValueError(
+                f"Указан индекс таблицы {table_index}, "
+                f"но найдено только {len(all_tables)} таблиц"
+            )
+    
+    # Парсим выбранную таблицу
     result: list[TableRow] = []
-
-    for row_no, row in enumerate(raw_rows[header_index + 1:], header_index + 2):
+    
+    # Находим заголовки столбцов в выбранной таблице
+    header_row_idx = chosen_table.data_start_row - 1
+    if header_row_idx < 0 or header_row_idx >= len(raw_rows):
+        raise ValueError(f"Некорректная строка заголовков: {header_row_idx}")
+    
+    headers = raw_rows[header_row_idx]
+    old_col = _find_column(headers, OLD_COLUMN_NAMES)
+    new_col = _find_column(headers, NEW_COLUMN_NAMES)
+    view_col = _find_column(headers, VIEW_COLUMN_NAMES)
+    
+    if old_col is None or new_col is None:
+        raise ValueError(
+            f"В таблице '{chosen_table.title}' не найдены колонки old/new. "
+            f"Заголовки: {headers}"
+        )
+    
+    # Парсим строки данных
+    for row_no, row in enumerate(
+        raw_rows[chosen_table.data_start_row:], 
+        chosen_table.data_start_row + 1
+    ):
         old_raw = row[old_col] if old_col < len(row) else None
         new_raw = row[new_col] if new_col < len(row) else None
         view_raw = row[view_col] if view_col is not None and view_col < len(row) else None
-
+        
         old_text = _clean_text(old_raw)
         new_text = _clean_text(new_raw)
         view_text = _clean_text(view_raw)
-
-        # Полностью пустые строки можно пропустить.
+        
+        # Пропускаем пустые строки
         if not old_text and not new_text:
             continue
-
+        
         parse_status = "ok"
         parse_message = ""
-
-        # Парсим даже проблемные строки, чтобы показать их в отчёте.
+        
+        # Парсим значения
         new_pre = make_value_info(new_text, role="new")
         old_info = make_value_info(
             old_text,
@@ -942,27 +1026,20 @@ def process_table(
             role="new",
             hint_value=old_info.nominal,
         )
-
+        
+        # Проверяем на служебные строки
         if view_text and "материал" in view_text.lower():
             parse_status = "skipped_service"
             parse_message = "view is marked as material"
-
-        elif _is_grade_text(old_text):
-            parse_status = "skipped_service"
-            parse_message = "old text looks like material grade"
-
         elif _is_service_text(old_text) and old_info.nominal is None:
             parse_status = "skipped_service"
             parse_message = "old text looks like service text"
-
         elif old_info.is_roughness or new_info.is_roughness:
             parse_status = "skipped_roughness"
             parse_message = "roughness Ra is not a geometric dimension"
-
         elif old_info.nominal is None:
             parse_status = "invalid_old"
             parse_message = "old nominal was not parsed"
-
         elif new_info.nominal is None:
             if new_text.strip() in {"-", "—", "–", ""}:
                 new_info.nominal = old_info.nominal
@@ -973,26 +1050,21 @@ def process_table(
             else:
                 parse_status = "invalid_new"
                 parse_message = "new nominal was not parsed"
-
-        # Если парсинг успешен, приводим единицы и диапазон.
+        
+        # Приводим единицы и диапазон
         if parse_status == "ok":
             unit = "mm"
-
             if old_info.unit == "deg" or new_info.unit == "deg":
                 unit = "deg"
-
             if old_info.is_chamfer or new_info.is_chamfer:
                 unit = "mm"
-
             old_info.unit = unit
             new_info.unit = unit
-
             if new_info.min_value is None:
                 new_info.min_value = new_info.nominal
-
             if new_info.max_value is None:
                 new_info.max_value = new_info.nominal
-
+        
         table_row = TableRow(
             row=row_no,
             source_sheet=source_sheet,
@@ -1007,11 +1079,112 @@ def process_table(
             parse_status=parse_status,
             parse_message=parse_message,
         )
-
         result.append(table_row)
+    
+    return result, all_tables
 
-    return result
 
+def _find_measurement_tables(
+    rows: list[list[Any]],
+) -> list[MeasurementTableInfo]:
+    """
+    Находит все таблицы замеров в Excel-файле.
+    Ищет строки с "Данные контрольных замеров" или аналогичными заголовками.
+    """
+    tables: list[MeasurementTableInfo] = []
+    
+    # Паттерны для поиска заголовка таблицы
+    header_patterns = [
+        r"данные\s+контрольных\s+замеров",
+        r"карта\s+замеров",
+        r"измерения\s+гнездо",
+    ]
+    
+    for row_idx, row in enumerate(rows):
+        # Проверяем каждую ячейку в строке
+        for cell in row:
+            cell_text = _clean_text(cell).lower()
+            if not cell_text:
+                continue
+            
+            # Проверяем, соответствует ли строка паттерну заголовка таблицы
+            is_table_header = any(
+                re.search(pattern, cell_text, re.I) 
+                for pattern in header_patterns
+            )
+            
+            if is_table_header:
+                # Нашли заголовок таблицы
+                table_info = MeasurementTableInfo(
+                    index=len(tables),
+                    header_row=row_idx,
+                    data_start_row=row_idx,  # будет уточнено позже
+                    title=_clean_text(cell),
+                )
+                
+                # Извлекаем метаданные из этой строки и следующих
+                # Ищем паттерны типа "Изготовление 09.06.2025", "№10234", "Материал ..."
+                metadata = {}
+                
+                # Проверяем текущую строку и несколько следующих
+                for meta_row_idx in range(row_idx, min(row_idx + 5, len(rows))):
+                    meta_row = rows[meta_row_idx]
+                    row_text = " ".join(_clean_text(c) for c in meta_row if c)
+                    
+                    # Дата изготовления
+                    date_match = re.search(
+                        r"изготовлен(?:ие)?\s+(\d{1,2}[.\-]\d{1,2}[.\-]\d{2,4})",
+                        row_text,
+                        re.I,
+                    )
+                    if date_match:
+                        metadata["manufacture_date"] = date_match.group(1)
+                    
+                    # Номер изготовления
+                    number_match = re.search(r"№\s*(\d+)", row_text)
+                    if number_match:
+                        metadata["manufacture_number"] = number_match.group(1)
+                    
+                    # Материал
+                    material_match = re.search(
+                        r"материал\s+(.+?)(?:\s{2,}|$)",
+                        row_text,
+                        re.I,
+                    )
+                    if material_match:
+                        metadata["material"] = material_match.group(1).strip()
+                    
+                    # Гнездность
+                    nest_match = re.search(r"гнезд(?:о|ность)\s+(\d+)", row_text, re.I)
+                    if nest_match:
+                        metadata["nest_count"] = nest_match.group(1)
+                
+                table_info.metadata = metadata
+                
+                # Находим строку с заголовками столбцов (Чертеж, Распол., Размер по чертежу...)
+                # Обычно она через 1-3 строки после заголовка таблицы
+                for search_offset in range(1, 6):
+                    check_row_idx = row_idx + search_offset
+                    if check_row_idx >= len(rows):
+                        break
+                    
+                    check_row = rows[check_row_idx]
+                    row_headers = [_normalize_header(c) for c in check_row]
+                    
+                    # Проверяем, есть ли в строке заголовки столбцов
+                    has_column_headers = any(
+                        h in row_headers 
+                        for h in ["чертеж", "распол.", "размер по чертежу", "размер"]
+                    )
+                    
+                    if has_column_headers:
+                        table_info.data_start_row = check_row_idx + 1
+                        break
+                
+                tables.append(table_info)
+                break  # переходим к поиску следующей таблицы
+    
+    return tables
 
 # ============================================================
 # COM-хелперы для Inventor

@@ -71,6 +71,20 @@ FINAL_STATUS_COLORS = {
     "Нет результата": "#D9D9D9",
 }
 
+FAILURE_LABELS = {
+    "no_influence": "Не найдены влияющие параметры",
+    "model_break": "Найдены влияющие параметры: модель ломается",
+    "drawing_break": "Найдены влияющие параметры: чертёж ломается",
+    "conflict": "Найдены влияющие параметры: противоречие с другими размерами",
+}
+
+FAILURE_COLORS = {
+    "no_influence": ("#C00000", "#FFFFFF"),   # красный
+    "model_break": "#F79646",                 # оранжевый
+    "drawing_break": "#F49AC1",               # розовый
+    "conflict": ("#8B4513", "#FFFFFF"),       # коричневый
+}
+
 
 # ============================================================
 # Helpers
@@ -396,7 +410,6 @@ class Postprocessor:
             "Текущее значение",
             "Прямой параметр",
             "Статус",
-            "Сообщение",
         ]
 
         if include_final:
@@ -422,20 +435,13 @@ class Postprocessor:
             match = match_by_index.get(table_index)
 
             parse_status = getattr(table_row, "parse_status", "ok")
-            parse_message = getattr(table_row, "parse_message", "")
 
             if match is not None:
                 status = match.status
-                message = match.message
-
-                # Если matcher написал skipped_invalid, но preprocessing знает
-                # более конкретную причину, показываем её.
                 if status == "skipped_invalid" and parse_status != "ok":
                     status = parse_status
-                    message = parse_message or message
             else:
                 status = parse_status
-                message = parse_message
 
             if status == "ok":
                 status = "not_processed"
@@ -476,10 +482,11 @@ class Postprocessor:
                 final_status = target.status
 
             range_text = ""
-
             if table_row.new.has_range or table_row.has_explicit_range:
                 if table_row.new.min_value is not None and table_row.new.max_value is not None:
-                    range_text = f"{table_row.new.min_value:.6g} ... {table_row.new.max_value:.6g}"
+                    range_text = (
+                        f"{table_row.new.min_value:.6g} ... {table_row.new.max_value:.6g}"
+                    )
 
             row = [
                 table_row.row,
@@ -495,14 +502,10 @@ class Postprocessor:
                 current_value,
                 direct_parameter,
                 label,
-                message,
             ]
 
             if include_final:
-                row.extend([
-                    final_value,
-                    final_status,
-                ])
+                row.extend([final_value, final_status])
 
             rows.append(row)
             colors.append(color)
@@ -538,48 +541,48 @@ class Postprocessor:
         for target in getattr(pre, "targets", []):
             low = float(target.target_min)
             high = float(target.target_max)
-
-            # Строки без явного диапазона: считаем "в диапазоне",
-            # если попали в цель с технической точностью.
-            if not target.has_explicit_range:
-                band = max(0.01, abs(float(target.target_value)) * 0.01)
-                low = float(target.target_value) - band
-                high = float(target.target_value) + band
-            width = max(high - low, 1e-9)
-
-            range_text = ""
-
-            if target.has_explicit_range:
-                range_text = f"{low:.6g} ... {high:.6g}"
-
+            has_range = bool(target.has_explicit_range)
+            range_text = f"{low:.6g} ... {high:.6g}" if has_range else ""
             final_value = target.final_value
+            direct = getattr(target, "direct_parameter", "") or ""
+            category = getattr(target, "failure_category", "") or ""
+
+            def failure_or_default() -> tuple[str, Any]:
+                if category:
+                    return (
+                        FAILURE_LABELS.get(category, "Вне диапазона"),
+                        FAILURE_COLORS.get(category, "#FFC7CE"),
+                    )
+                return "Вне диапазона", "#FFC7CE"
 
             if final_value is None:
-                display_status = "Нет результата"
-                color = FINAL_STATUS_COLORS[display_status]
                 error = None
+                if target.status == "orphaned":
+                    label = "Размер потерян"
+                    color = FINAL_STATUS_COLORS[label]
+                elif category:
+                    label, color = failure_or_default()
+                else:
+                    label = "Нет результата"
+                    color = "#D9D9D9"
             else:
                 final_value = float(final_value)
                 error = abs(final_value - float(target.target_value))
 
-                center_tol = max(0.1, 1e-3)
-
-                if target.status == "orphaned":
-                    display_status = "Размер потерян"
-                    color = FINAL_STATUS_COLORS[display_status]
-                elif target.status == "uncontrolled":
-                    display_status = "Неуправляемый"
-                    color = FINAL_STATUS_COLORS[display_status]
-                elif low <= final_value <= high:
-                    if error <= center_tol:
-                        display_status = "Попал в центр"
+                if has_range:
+                    if low <= final_value <= high:
+                        if error <= 0.1:
+                            label, color = "Попал в центр", "#C6EFCE"
+                        else:
+                            label, color = "В диапазоне", "#FFEB9C"
                     else:
-                        display_status = "В диапазоне"
-
-                    color = FINAL_STATUS_COLORS[display_status]
+                        label, color = failure_or_default()
                 else:
-                    display_status = "Вне диапазона"
-                    color = FINAL_STATUS_COLORS[display_status]
+                    # Без явного диапазона: зелёный только при ошибке <= 0.1
+                    if error <= 0.1:
+                        label, color = "Попал в центр", "#C6EFCE"
+                    else:
+                        label, color = failure_or_default()
 
             rows.append([
                 target.table_row,
@@ -591,10 +594,9 @@ class Postprocessor:
                 range_text,
                 final_value,
                 error,
-                getattr(target, "direct_parameter", "") or "",
-                display_status,
+                direct,
+                label,
             ])
-
             colors.append(color)
 
         return headers, rows, colors

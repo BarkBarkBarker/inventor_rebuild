@@ -1,0 +1,174 @@
+{"timestamp": "2026-08-20T10:19:27.948653", "stage": "report_saved", "payload": {"name": "01_parsing_report"}}
+{"timestamp": "2026-08-20T10:19:27.952642", "stage": "preprocess_report_saved", "payload": {}}
+{"timestamp": "2026-08-20T10:19:30.364662", "stage": "checkpoint", "payload": {"tag": "baseline"}}
+{"timestamp": "2026-08-20T10:19:30.775907", "stage": "logic_start", "payload": {"active_params": 123, "active_targets": 100}}
+{"timestamp": "2026-08-20T10:19:32.319235", "stage": "probe_single", "payload": {"param": "d8"}}
+{"timestamp": "2026-08-20T10:19:33.719764", "stage": "probe_single", "payload": {"param": "d9"}}
+{"timestamp": "2026-08-20T10:19:51.370862", "stage": "probe_single", "payload": {"param": "d11"}}
+{"timestamp": "2026-08-20T10:19:52.865249", "stage": "probe_single", "payload": {"param": "d102"}}
+{"timestamp": "2026-08-20T10:19:54.430088", "stage": "probe_single", "payload": {"param": "d103"}}
+{"timestamp": "2026-08-20T10:20:03.540392", "stage": "probe_single", "payload": {"param": "d114"}}
+{"timestamp": "2026-08-20T10:20:11.843126", "stage": "probe_single", "payload": {"param": "d231"}}
+{"timestamp": "2026-08-20T10:20:20.108976", "stage": "probe_single", "payload": {"param": "d256"}}
+{"timestamp": "2026-08-20T10:20:28.387426", "stage": "probe_single", "payload": {"param": "d257"}}
+{"timestamp": "2026-08-20T10:20:36.718153", "stage": "probe_single", "payload": {"param": "d259"}}
+{"timestamp": "2026-08-20T10:20:45.108219", "stage": "probe_single", "payload": {"param": "d312"}}
+{"timestamp": "2026-08-20T10:20:54.064810", "stage": "probe_single", "payload": {"param": "d357"}}
+{"timestamp": "2026-08-20T10:21:03.073148", "stage": "probe_single", "payload": {"param": "d358"}}
+{"timestamp": "2026-08-20T10:21:12.108645", "stage": "probe_single", "payload": {"param": "d359"}}
+{"timestamp": "2026-08-20T10:21:21.142569", "stage": "probe_single", "payload": {"param": "d367"}}
+{"timestamp": "2026-08-20T10:21:30.846150", "stage": "probe_single", "payload": {"param": "d368"}}
+{"timestamp": "2026-08-20T10:21:39.534935", "stage": "probe_single", "payload": {"param": "d372"}}
+{"timestamp": "2026-08-20T10:21:47.552510", "stage": "probe_single", "payload": {"param": "d373"}}
+{"timestamp": "2026-08-20T10:21:55.316425", "stage": "probe_single", "payload": {"param": "d384"}}
+{"timestamp": "2026-08-20T10:21:56.386589", "stage": "probe_single", "payload": {"param": "d395"}}
+{"timestamp": "2026-08-20T10:21:57.473175", "stage": "probe_single", "payload": {"param": "d397"}}
+{"timestamp": "2026-08-20T10:21:58.585318", "stage": "probe_single", "payload": {"param": "d438"}}
+{"timestamp": "2026-08-20T10:21:59.723356", "stage": "probe_single", "payload": {"param": "d463"}}
+{"timestamp": "2026-08-20T10:22:07.052420", "stage": "probe_single", "payload": {"param": "d484"}}
+{"timestamp": "2026-08-20T10:22:11.756942", "stage": "probe_single", "payload": {"param": "d497"}}
+{"timestamp": "2026-08-20T10:22:16.412115", "stage": "probe_single", "payload": {"param": "d503"}}
+{"timestamp": "2026-08-20T10:22:24.355504", "stage": "probe_single", "payload": {"param": "d523"}}
+{"timestamp": "2026-08-20T10:22:28.655730", "stage": "probe_single", "payload": {"param": "d525"}}
+{"timestamp": "2026-08-20T10:22:33.384426", "stage": "probe_single", "payload": {"param": "d549"}}
+{"timestamp": "2026-08-20T10:22:38.113905", "stage": "probe_single", "payload": {"param": "d551"}}
+{"timestamp": "2026-08-20T10:22:42.896214", "stage": "probe_single", "payload": {"param": "d554"}}
+{"timestamp": "2026-08-20T10:22:51.465319", "stage": "probe_single", "payload": {"param": "d560"}}
+{"timestamp": "2026-08-20T10:23:00.074122", "stage": "probe_single", "payload": {"param": "d565"}}
+{"timestamp": "2026-08-20T10:23:08.678260", "stage": "probe_single", "payload": {"param": "d569"}}
+{"timestamp": "2026-08-20T10:23:16.781301", "stage": "probe_single", "payload": {"param": "d584"}}
+{"timestamp": "2026-08-20T10:23:25.511817", "stage": "probe_single", "payload": {"param": "d590"}}
+{"timestamp": "2026-08-20T10:23:34.762181", "stage": "probe_single", "payload": {"param": "d601"}}
+{"timestamp": "2026-08-20T10:23:43.726869", "stage": "probe_single", "payload": {"param": "d606"}}
+{"timestamp": "2026-08-20T10:23:52.633327", "stage": "probe_single", "payload": {"param": "d607"}}
+{"timestamp": "2026-08-20T10:24:01.231035", "stage": "probe_single", "payload": {"param": "d610"}}
+{"timestamp": "2026-08-20T10:24:09.778522", "stage": "probe_single", "payload": {"param": "d613"}}
+{"timestamp": "2026-08-20T10:24:18.264718", "stage": "probe_single", "payload": {"param": "d615"}}
+{"timestamp": "2026-08-20T10:24:26.771145", "stage": "probe_single", "payload": {"param": "d616"}}
+{"timestamp": "2026-08-20T10:24:35.384124", "stage": "probe_single", "payload": {"param": "d617"}}
+{"timestamp": "2026-08-20T10:24:44.072956", "stage": "probe_single", "payload": {"param": "d620"}}
+{"timestamp": "2026-08-20T10:24:52.901038", "stage": "probe_single", "payload": {"param": "d624"}}
+{"timestamp": "2026-08-20T10:25:02.401771", "stage": "probe_single", "payload": {"param": "d625"}}
+{"timestamp": "2026-08-20T10:25:11.143046", "stage": "probe_single", "payload": {"param": "d627"}}
+{"timestamp": "2026-08-20T10:25:19.743465", "stage": "probe_single", "payload": {"param": "d632"}}
+{"timestamp": "2026-08-20T10:25:21.602018", "stage": "probe_single", "payload": {"param": "d641"}}
+{"timestamp": "2026-08-20T10:25:30.262438", "stage": "probe_single", "payload": {"param": "d648"}}
+{"timestamp": "2026-08-20T10:25:32.172576", "stage": "probe_single", "payload": {"param": "d652"}}
+{"timestamp": "2026-08-20T10:25:40.968874", "stage": "probe_single", "payload": {"param": "d661"}}
+{"timestamp": "2026-08-20T10:25:49.768057", "stage": "probe_single", "payload": {"param": "d662"}}
+{"timestamp": "2026-08-20T10:25:58.554236", "stage": "probe_single", "payload": {"param": "d664"}}
+{"timestamp": "2026-08-20T10:26:07.423410", "stage": "probe_single", "payload": {"param": "d673"}}
+{"timestamp": "2026-08-20T10:26:16.320940", "stage": "probe_single", "payload": {"param": "d679"}}
+{"timestamp": "2026-08-20T10:26:25.265012", "stage": "probe_single", "payload": {"param": "d688"}}
+{"timestamp": "2026-08-20T10:26:30.566732", "stage": "probe_single", "payload": {"param": "d693"}}
+{"timestamp": "2026-08-20T10:26:40.510667", "stage": "probe_single", "payload": {"param": "d115"}}
+{"timestamp": "2026-08-20T10:26:50.349473", "stage": "probe_single", "payload": {"param": "d116"}}
+{"timestamp": "2026-08-20T10:27:00.344570", "stage": "probe_single", "payload": {"param": "d208"}}
+{"timestamp": "2026-08-20T10:27:10.183422", "stage": "probe_single", "payload": {"param": "d356"}}
+{"timestamp": "2026-08-20T10:27:19.381139", "stage": "probe_single", "payload": {"param": "d389"}}
+{"timestamp": "2026-08-20T10:27:21.638971", "stage": "probe_single", "payload": {"param": "d398"}}
+{"timestamp": "2026-08-20T10:27:23.918911", "stage": "probe_single", "payload": {"param": "d399"}}
+{"timestamp": "2026-08-20T10:27:26.221495", "stage": "probe_single", "payload": {"param": "d406"}}
+{"timestamp": "2026-08-20T10:27:28.537869", "stage": "probe_single", "payload": {"param": "d440"}}
+{"timestamp": "2026-08-20T10:27:30.891304", "stage": "probe_single", "payload": {"param": "d447"}}
+{"timestamp": "2026-08-20T10:27:33.256656", "stage": "probe_single", "payload": {"param": "d453"}}
+{"timestamp": "2026-08-20T10:27:42.666659", "stage": "probe_single", "payload": {"param": "d483"}}
+{"timestamp": "2026-08-20T10:27:49.062896", "stage": "probe_single", "payload": {"param": "d506"}}
+{"timestamp": "2026-08-20T10:27:58.840429", "stage": "probe_single", "payload": {"param": "d524"}}
+{"timestamp": "2026-08-20T10:28:04.651228", "stage": "probe_single", "payload": {"param": "d543"}}
+{"timestamp": "2026-08-20T10:28:14.738479", "stage": "probe_single", "payload": {"param": "d558"}}
+{"timestamp": "2026-08-20T10:28:25.185293", "stage": "probe_single", "payload": {"param": "d559"}}
+{"timestamp": "2026-08-20T10:28:35.601930", "stage": "probe_single", "payload": {"param": "d561"}}
+{"timestamp": "2026-08-20T10:28:45.952974", "stage": "probe_single", "payload": {"param": "d562"}}
+{"timestamp": "2026-08-20T10:28:56.280844", "stage": "probe_single", "payload": {"param": "d563"}}
+{"timestamp": "2026-08-20T10:29:06.675237", "stage": "probe_single", "payload": {"param": "d564"}}
+{"timestamp": "2026-08-20T10:29:17.355960", "stage": "probe_single", "payload": {"param": "d576"}}
+{"timestamp": "2026-08-20T10:29:27.509709", "stage": "probe_single", "payload": {"param": "d621"}}
+{"timestamp": "2026-08-20T10:29:37.592076", "stage": "probe_single", "payload": {"param": "d631"}}
+{"timestamp": "2026-08-20T10:29:47.501679", "stage": "probe_single", "payload": {"param": "d633"}}
+{"timestamp": "2026-08-20T10:29:57.605247", "stage": "probe_single", "payload": {"param": "d663"}}
+{"timestamp": "2026-08-20T10:30:08.088112", "stage": "probe_single", "payload": {"param": "d371"}}
+{"timestamp": "2026-08-20T10:30:18.064283", "stage": "probe_single", "payload": {"param": "d482"}}
+{"timestamp": "2026-08-20T10:30:24.927314", "stage": "probe_single", "payload": {"param": "d486"}}
+{"timestamp": "2026-08-20T10:30:31.841767", "stage": "probe_single", "payload": {"param": "d487"}}
+{"timestamp": "2026-08-20T10:30:38.681114", "stage": "probe_single", "payload": {"param": "d491"}}
+{"timestamp": "2026-08-20T10:30:45.541691", "stage": "probe_single", "payload": {"param": "d507"}}
+{"timestamp": "2026-08-20T10:30:52.496999", "stage": "probe_single", "payload": {"param": "d555"}}
+{"timestamp": "2026-08-20T10:31:03.405835", "stage": "probe_single", "payload": {"param": "d567"}}
+{"timestamp": "2026-08-20T10:31:14.355274", "stage": "probe_single", "payload": {"param": "d571"}}
+{"timestamp": "2026-08-20T10:31:25.121717", "stage": "probe_single", "payload": {"param": "d587"}}
+{"timestamp": "2026-08-20T10:31:36.292337", "stage": "probe_single", "payload": {"param": "d593"}}
+{"timestamp": "2026-08-20T10:31:47.160217", "stage": "probe_single", "payload": {"param": "d596"}}
+{"timestamp": "2026-08-20T10:31:57.668773", "stage": "probe_single", "payload": {"param": "d619"}}
+{"timestamp": "2026-08-20T10:32:08.220953", "stage": "probe_single", "payload": {"param": "d629"}}
+{"timestamp": "2026-08-20T10:32:11.386989", "stage": "probe_single", "payload": {"param": "d634"}}
+{"timestamp": "2026-08-20T10:32:14.605980", "stage": "probe_single", "payload": {"param": "d638"}}
+{"timestamp": "2026-08-20T10:32:17.845784", "stage": "probe_single", "payload": {"param": "d639"}}
+{"timestamp": "2026-08-20T10:32:21.109906", "stage": "probe_single", "payload": {"param": "d640"}}
+{"timestamp": "2026-08-20T10:32:24.411876", "stage": "probe_single", "payload": {"param": "d642"}}
+{"timestamp": "2026-08-20T10:32:27.746024", "stage": "probe_single", "payload": {"param": "d643"}}
+{"timestamp": "2026-08-20T10:32:31.200858", "stage": "probe_single", "payload": {"param": "d644"}}
+{"timestamp": "2026-08-20T10:32:41.910240", "stage": "probe_single", "payload": {"param": "d660"}}
+{"timestamp": "2026-08-20T10:32:52.670597", "stage": "probe_single", "payload": {"param": "d675"}}
+{"timestamp": "2026-08-20T10:32:55.913069", "stage": "probe_single", "payload": {"param": "d697"}}
+{"timestamp": "2026-08-20T10:33:03.526381", "stage": "probe_single", "payload": {"param": "d489"}}
+{"timestamp": "2026-08-20T10:33:10.879004", "stage": "probe_single", "payload": {"param": "d518"}}
+{"timestamp": "2026-08-20T10:33:22.614652", "stage": "probe_single", "payload": {"param": "d602"}}
+{"timestamp": "2026-08-20T10:33:33.956982", "stage": "probe_single", "payload": {"param": "d609"}}
+{"timestamp": "2026-08-20T10:33:37.462428", "stage": "probe_single", "payload": {"param": "d656"}}
+{"timestamp": "2026-08-20T10:33:44.729239", "stage": "probe_single", "payload": {"param": "d502"}}
+{"timestamp": "2026-08-20T10:33:55.854170", "stage": "probe_single", "payload": {"param": "d618"}}
+{"timestamp": "2026-08-20T10:34:06.879571", "stage": "probe_single", "payload": {"param": "d665"}}
+{"timestamp": "2026-08-20T10:34:18.587961", "stage": "probe_single", "payload": {"param": "d528"}}
+{"timestamp": "2026-08-20T10:34:29.815736", "stage": "probe_single", "payload": {"param": "d622"}}
+{"timestamp": "2026-08-20T10:34:42.250594", "stage": "probe_single", "payload": {"param": "d575"}}
+{"timestamp": "2026-08-20T10:34:51.444872", "stage": "probe_single", "payload": {"param": "d689"}}
+{"timestamp": "2026-08-20T10:35:00.591074", "stage": "probe_single", "payload": {"param": "d690"}}
+{"timestamp": "2026-08-20T10:35:08.777825", "stage": "probe_single", "payload": {"param": "d692"}}
+{"timestamp": "2026-08-20T10:35:08.796473", "stage": "blocks", "payload": {"count": 40}}
+{"timestamp": "2026-08-20T10:35:08.807481", "stage": "block_solved", "payload": {"block_index": 0, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.807481", "stage": "block_solved", "payload": {"block_index": 1, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.807481", "stage": "block_solved", "payload": {"block_index": 2, "rows": 2, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.808478", "stage": "block_solved", "payload": {"block_index": 3, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.808478", "stage": "block_solved", "payload": {"block_index": 4, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.808478", "stage": "block_solved", "payload": {"block_index": 5, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.808478", "stage": "block_solved", "payload": {"block_index": 6, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.809476", "stage": "block_solved", "payload": {"block_index": 7, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.809476", "stage": "block_solved", "payload": {"block_index": 8, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.809476", "stage": "block_solved", "payload": {"block_index": 9, "rows": 2, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.811394", "stage": "block_solved", "payload": {"block_index": 10, "rows": 22, "cols": 9}}
+{"timestamp": "2026-08-20T10:35:08.811394", "stage": "block_solved", "payload": {"block_index": 11, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.811394", "stage": "block_solved", "payload": {"block_index": 12, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.811394", "stage": "block_solved", "payload": {"block_index": 13, "rows": 2, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.811394", "stage": "block_solved", "payload": {"block_index": 14, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.812393", "stage": "block_solved", "payload": {"block_index": 15, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.812393", "stage": "block_solved", "payload": {"block_index": 16, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.812393", "stage": "block_solved", "payload": {"block_index": 17, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.812393", "stage": "block_solved", "payload": {"block_index": 18, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.812393", "stage": "block_solved", "payload": {"block_index": 19, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.813390", "stage": "block_solved", "payload": {"block_index": 20, "rows": 3, "cols": 2}}
+{"timestamp": "2026-08-20T10:35:08.813390", "stage": "block_solved", "payload": {"block_index": 21, "rows": 2, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.813390", "stage": "block_solved", "payload": {"block_index": 22, "rows": 2, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.814389", "stage": "block_solved", "payload": {"block_index": 23, "rows": 2, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.814389", "stage": "block_solved", "payload": {"block_index": 24, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.814389", "stage": "block_solved", "payload": {"block_index": 25, "rows": 2, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.814389", "stage": "block_solved", "payload": {"block_index": 26, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.814389", "stage": "block_solved", "payload": {"block_index": 27, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.815385", "stage": "block_solved", "payload": {"block_index": 28, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.815385", "stage": "block_solved", "payload": {"block_index": 29, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.815385", "stage": "block_solved", "payload": {"block_index": 30, "rows": 3, "cols": 2}}
+{"timestamp": "2026-08-20T10:35:08.815385", "stage": "block_solved", "payload": {"block_index": 31, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.816383", "stage": "block_solved", "payload": {"block_index": 32, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.816383", "stage": "block_solved", "payload": {"block_index": 33, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.816383", "stage": "block_solved", "payload": {"block_index": 34, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.816383", "stage": "block_solved", "payload": {"block_index": 35, "rows": 2, "cols": 2}}
+{"timestamp": "2026-08-20T10:35:08.816383", "stage": "block_solved", "payload": {"block_index": 36, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.817380", "stage": "block_solved", "payload": {"block_index": 37, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.817380", "stage": "block_solved", "payload": {"block_index": 38, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-20T10:35:08.817380", "stage": "block_solved", "payload": {"block_index": 39, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-20T10:39:26.866998", "stage": "logic_finish", "payload": {"success": true, "rebuild_count": 273}}
+{"timestamp": "2026-08-20T10:39:39.030684", "stage": "checkpoint", "payload": {"tag": "final_with_tolerances"}}
+{"timestamp": "2026-08-20T10:39:39.100499", "stage": "report_saved", "payload": {"name": "02_final_report"}}
+{"timestamp": "2026-08-20T10:39:39.185273", "stage": "report_saved", "payload": {"name": "03_parsing_final"}}
+{"timestamp": "2026-08-20T10:39:39.245633", "stage": "report_saved", "payload": {"name": "04_parameters_report"}}
+{"timestamp": "2026-08-20T10:39:39.246631", "stage": "finalize", "payload": {"success": true}}
