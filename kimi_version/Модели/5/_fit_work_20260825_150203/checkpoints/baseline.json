@@ -1,0 +1,20 @@
+{
+  "tag": "baseline",
+  "timestamp": "2026-08-25T15:02:52.414616",
+  "part": "C:\\Users\\buraa\\Desktop\\inventor_rebuild\\inventor_rebuild\\kimi_version\\Модели\\5\\_fit_work_20260825_150203\\checkpoints\\DS-SM2_#Det_#Screen_#1(4).ipt",
+  "drawing": "C:\\Users\\buraa\\Desktop\\inventor_rebuild\\inventor_rebuild\\kimi_version\\Модели\\5\\_fit_work_20260825_150203\\checkpoints\\DS-SM2_#SMunit_#SupportIns_#1(18)_work.idw",
+  "files": [
+    "C:\\Users\\buraa\\Desktop\\inventor_rebuild\\inventor_rebuild\\kimi_version\\Модели\\5\\_fit_work_20260825_150203\\checkpoints\\DS-SM2_#Det_#Screen_#1(4).ipt",
+    "C:\\Users\\buraa\\Desktop\\inventor_rebuild\\inventor_rebuild\\kimi_version\\Модели\\5\\_fit_work_20260825_150203\\checkpoints\\DS-SM2_#Det_#IntCond_#1(51).ipt",
+    "C:\\Users\\buraa\\Desktop\\inventor_rebuild\\inventor_rebuild\\kimi_version\\Модели\\5\\_fit_work_20260825_150203\\checkpoints\\DS-SM2_#SMunit_#SupportIns_#1(18)-.ipt",
+    "C:\\Users\\buraa\\Desktop\\inventor_rebuild\\inventor_rebuild\\kimi_version\\Модели\\5\\_fit_work_20260825_150203\\checkpoints\\DS-SM2_#Unit_#IntCond_#1(11).iam",
+    "C:\\Users\\buraa\\Desktop\\inventor_rebuild\\inventor_rebuild\\kimi_version\\Модели\\5\\_fit_work_20260825_150203\\checkpoints\\FS-DG_Material_PA_Grain(12_G5_30_W).ipt",
+    "C:\\Users\\buraa\\Desktop\\inventor_rebuild\\inventor_rebuild\\kimi_version\\Модели\\5\\_fit_work_20260825_150203\\checkpoints\\DS-SM2_#Det_#IntCond_#1(36).ipt",
+    "C:\\Users\\buraa\\Desktop\\inventor_rebuild\\inventor_rebuild\\kimi_version\\Модели\\5\\_fit_work_20260825_150203\\checkpoints\\DS-IS_#Det_#Insert_#405(5).ipt",
+    "C:\\Users\\buraa\\Desktop\\inventor_rebuild\\inventor_rebuild\\kimi_version\\Модели\\5\\_fit_work_20260825_150203\\checkpoints\\DS-SM2_#SMunit_#SupportIns_#1(18).iam"
+  ],
+  "rebuild_count": 1,
+  "mode": "assembly",
+  "targets_count": 0,
+  "parameters_count": 0
+}

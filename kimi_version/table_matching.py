@@ -915,20 +915,9 @@ def process_table(
     path: str | Path,
     sheet_name: str | None = None,
     default_range_mm: float = 0.0,
-    table_index: int | None = None,  # None = последняя таблица
-) -> tuple[list[TableRow], list[MeasurementTableInfo]]:
-    """
-    Читает таблицу изменений и возвращает список TableRow и информацию о найденных таблицах.
-    
-    Args:
-        path: путь к файлу
-        sheet_name: имя листа (None = первый лист)
-        default_range_mm: диапазон по умолчанию
-        table_index: индекс таблицы (None = последняя, 0 = первая, и т.д.)
-    
-    Returns:
-        tuple: (список TableRow, список MeasurementTableInfo)
-    """
+    table_index: int | None = None,
+) -> tuple[list[TableRow], list[Any]]:
+    """Читает таблицу изменений и возвращает список TableRow и информацию о таблицах."""
     path = Path(path)
     raw_rows, source_sheet = _read_table_rows(path, sheet_name)
     
@@ -936,25 +925,19 @@ def process_table(
     all_tables = _find_measurement_tables(raw_rows)
     
     if not all_tables:
-        # Fallback: если не нашли по паттернам, пробуем старый метод
-        logging.warning(
-            "Не найдены заголовки таблиц замеров. "
-            "Используем fallback-парсинг."
-        )
+        logging.warning("Не найдены заголовки таблиц замеров. Используем fallback-парсинг.")
         header_index, old_col, new_col, view_col = _find_table_header(raw_rows)
-        selected_table = MeasurementTableInfo(
-            index=0,
-            header_row=header_index,
-            data_start_row=header_index + 1,
-            metadata={},
-            title="Fallback table",
-        )
+        selected_table = type('TableInfo', (), {
+            'index': 0,
+            'header_row': header_index,
+            'data_start_row': header_index + 1,
+            'metadata': {},
+            'title': 'Fallback table'
+        })()
         all_tables = [selected_table]
         chosen_table = selected_table
     else:
-        # Выбираем таблицу
         if table_index is None:
-            # По умолчанию - последняя таблица
             chosen_table = all_tables[-1]
             logging.info(
                 "Найдено таблиц замеров: %d. Выбрана последняя: '%s'",
@@ -975,10 +958,8 @@ def process_table(
                 f"но найдено только {len(all_tables)} таблиц"
             )
     
-    # Парсим выбранную таблицу
     result: list[TableRow] = []
     
-    # Находим заголовки столбцов в выбранной таблице
     header_row_idx = chosen_table.data_start_row - 1
     if header_row_idx < 0 or header_row_idx >= len(raw_rows):
         raise ValueError(f"Некорректная строка заголовков: {header_row_idx}")
@@ -994,7 +975,6 @@ def process_table(
             f"Заголовки: {headers}"
         )
     
-    # Парсим строки данных
     for row_no, row in enumerate(
         raw_rows[chosen_table.data_start_row:], 
         chosen_table.data_start_row + 1
@@ -1007,14 +987,12 @@ def process_table(
         new_text = _clean_text(new_raw)
         view_text = _clean_text(view_raw)
         
-        # Пропускаем пустые строки
         if not old_text and not new_text:
             continue
         
         parse_status = "ok"
         parse_message = ""
         
-        # Парсим значения
         new_pre = make_value_info(new_text, role="new")
         old_info = make_value_info(
             old_text,
@@ -1027,7 +1005,6 @@ def process_table(
             hint_value=old_info.nominal,
         )
         
-        # Проверяем на служебные строки
         if view_text and "материал" in view_text.lower():
             parse_status = "skipped_service"
             parse_message = "view is marked as material"
@@ -1051,7 +1028,6 @@ def process_table(
                 parse_status = "invalid_new"
                 parse_message = "new nominal was not parsed"
         
-        # Приводим единицы и диапазон
         if parse_status == "ok":
             unit = "mm"
             if old_info.unit == "deg" or new_info.unit == "deg":
@@ -1065,6 +1041,7 @@ def process_table(
             if new_info.max_value is None:
                 new_info.max_value = new_info.nominal
         
+        # ВАЖНО: создаём TableRow, а не список
         table_row = TableRow(
             row=row_no,
             source_sheet=source_sheet,
@@ -1347,14 +1324,12 @@ def _com_get(obj: Any, name: str, default: Any = None) -> Any:
             return val
     except Exception:
         pass
-
     try:
         oleobj = obj._oleobj_
         dispid = oleobj.GetIDsOfNames(name)
-        return oleobj.Invoke(dispid, 0, 0x2, 1)  # DISPATCH_PROPERTYGET
+        return oleobj.Invoke(dispid, 0, 0x2)  # без лишнего аргумента
     except Exception:
         pass
-
     return default
 
 

@@ -416,6 +416,10 @@ def _probe_jacobian(
     def probe_single(col: int) -> bool:
         nonlocal rebuilds
         param = active_params[col]
+        if param.status != "active":
+            # Заморожен на лету (reference и т.п.) — просто пропускаем,
+            # НЕ считая это blacklisted.
+            return False
         base_value = float(baseline_param_values[col])
         step = _initial_probe_step(param, cfg)
         param.probe_step = step
@@ -462,8 +466,9 @@ def _probe_jacobian(
     for group_index, group in enumerate(color_groups):
         if not group:
             continue
-
-        
+        group = [c for c in group if active_params[c].status == "active"]
+        if not group:
+            continue
 
         # Проверка: внутри группы не должно быть общей строки.
         # Иначе нельзя разделить эффекты одной регенерацией.

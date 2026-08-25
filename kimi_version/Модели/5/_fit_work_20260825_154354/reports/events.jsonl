@@ -1,0 +1,6 @@
+{"timestamp": "2026-08-25T15:45:05.448770", "stage": "report_saved", "payload": {"name": "01_parsing_report"}}
+{"timestamp": "2026-08-25T15:45:05.448770", "stage": "preprocess_report_saved", "payload": {}}
+{"timestamp": "2026-08-25T15:45:06.419526", "stage": "checkpoint", "payload": {"tag": "baseline"}}
+{"timestamp": "2026-08-25T15:45:06.904102", "stage": "logic_start", "payload": {"active_params": 385, "active_targets": 148}}
+{"timestamp": "2026-08-25T15:45:49.739326", "stage": "probe_single", "payload": {"param": "DS-SM2_#Det_#Screen_#1(4)::d7"}}
+{"timestamp": "2026-08-25T15:46:30.393985", "stage": "probe_single", "payload": {"param": "DS-SM2_#Det_#Screen_#1(4)::d8"}}

@@ -1,0 +1,11 @@
+{
+  "timestamp": "2026-08-25T15:01:48.165028",
+  "success": false,
+  "rebuild_count": 0,
+  "messages": [
+    "Нет активных параметров"
+  ],
+  "parameter_statuses": {},
+  "target_statuses": [],
+  "deltas": {}
+}

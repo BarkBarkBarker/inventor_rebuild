@@ -1,0 +1,43 @@
+{"timestamp": "2026-08-25T14:52:20.423176", "stage": "report_saved", "payload": {"name": "01_parsing_report"}}
+{"timestamp": "2026-08-25T14:52:20.424174", "stage": "preprocess_report_saved", "payload": {}}
+{"timestamp": "2026-08-25T14:52:21.267789", "stage": "checkpoint", "payload": {"tag": "baseline"}}
+{"timestamp": "2026-08-25T14:52:21.271778", "stage": "logic_start", "payload": {"active_params": 21, "active_targets": 17}}
+{"timestamp": "2026-08-25T14:52:21.908008", "stage": "probe_single", "payload": {"param": "d7"}}
+{"timestamp": "2026-08-25T14:52:22.401139", "stage": "probe_single", "payload": {"param": "d12"}}
+{"timestamp": "2026-08-25T14:52:22.864777", "stage": "probe_single", "payload": {"param": "d15"}}
+{"timestamp": "2026-08-25T14:52:23.377576", "stage": "probe_single", "payload": {"param": "d16"}}
+{"timestamp": "2026-08-25T14:52:23.862993", "stage": "probe_single", "payload": {"param": "d25"}}
+{"timestamp": "2026-08-25T14:52:24.581459", "stage": "probe_single", "payload": {"param": "d29"}}
+{"timestamp": "2026-08-25T14:52:25.046806", "stage": "probe_single", "payload": {"param": "d30"}}
+{"timestamp": "2026-08-25T14:52:25.516943", "stage": "probe_single", "payload": {"param": "d32"}}
+{"timestamp": "2026-08-25T14:52:25.981580", "stage": "probe_single", "payload": {"param": "d34"}}
+{"timestamp": "2026-08-25T14:52:26.455116", "stage": "probe_single", "payload": {"param": "d40"}}
+{"timestamp": "2026-08-25T14:52:26.912332", "stage": "probe_single", "payload": {"param": "d8"}}
+{"timestamp": "2026-08-25T14:52:27.380007", "stage": "probe_single", "payload": {"param": "d10"}}
+{"timestamp": "2026-08-25T14:52:27.848479", "stage": "probe_single", "payload": {"param": "d11"}}
+{"timestamp": "2026-08-25T14:52:28.329740", "stage": "probe_single", "payload": {"param": "d14"}}
+{"timestamp": "2026-08-25T14:52:28.792152", "stage": "probe_single", "payload": {"param": "d19"}}
+{"timestamp": "2026-08-25T14:52:29.268597", "stage": "probe_single", "payload": {"param": "d20"}}
+{"timestamp": "2026-08-25T14:52:29.731635", "stage": "probe_single", "payload": {"param": "d22"}}
+{"timestamp": "2026-08-25T14:52:30.228480", "stage": "probe_single", "payload": {"param": "d28"}}
+{"timestamp": "2026-08-25T14:52:30.692996", "stage": "probe_single", "payload": {"param": "d36"}}
+{"timestamp": "2026-08-25T14:52:31.161532", "stage": "probe_single", "payload": {"param": "d23"}}
+{"timestamp": "2026-08-25T14:52:31.619805", "stage": "probe_single", "payload": {"param": "d24"}}
+{"timestamp": "2026-08-25T14:52:31.621802", "stage": "blocks", "payload": {"count": 11}}
+{"timestamp": "2026-08-25T14:52:31.621802", "stage": "block_solved", "payload": {"block_index": 0, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-25T14:52:31.622800", "stage": "block_solved", "payload": {"block_index": 1, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-25T14:52:31.622800", "stage": "block_solved", "payload": {"block_index": 2, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-25T14:52:31.622800", "stage": "block_solved", "payload": {"block_index": 3, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-25T14:52:31.622800", "stage": "block_solved", "payload": {"block_index": 4, "rows": 3, "cols": 1}}
+{"timestamp": "2026-08-25T14:52:31.622800", "stage": "block_solved", "payload": {"block_index": 5, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-25T14:52:31.623796", "stage": "block_solved", "payload": {"block_index": 6, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-25T14:52:31.623796", "stage": "block_solved", "payload": {"block_index": 7, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-25T14:52:31.623796", "stage": "block_solved", "payload": {"block_index": 8, "rows": 5, "cols": 4}}
+{"timestamp": "2026-08-25T14:52:31.623796", "stage": "block_solved", "payload": {"block_index": 9, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-25T14:52:31.623796", "stage": "block_solved", "payload": {"block_index": 10, "rows": 1, "cols": 1}}
+{"timestamp": "2026-08-25T14:52:36.711227", "stage": "logic_finish", "payload": {"success": true, "rebuild_count": 65}}
+{"timestamp": "2026-08-25T14:52:38.566843", "stage": "checkpoint", "payload": {"tag": "final_with_tolerances"}}
+{"timestamp": "2026-08-25T14:52:38.587032", "stage": "report_saved", "payload": {"name": "02_final_report"}}
+{"timestamp": "2026-08-25T14:52:38.615473", "stage": "report_saved", "payload": {"name": "03_parsing_final"}}
+{"timestamp": "2026-08-25T14:52:38.630946", "stage": "report_saved", "payload": {"name": "04_parameters_report"}}
+{"timestamp": "2026-08-25T14:52:38.630946", "stage": "finalize", "payload": {"success": true}}

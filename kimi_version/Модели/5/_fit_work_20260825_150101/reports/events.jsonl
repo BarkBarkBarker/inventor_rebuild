@@ -1,0 +1,7 @@
+{"timestamp": "2026-08-25T15:01:47.921198", "stage": "report_saved", "payload": {"name": "01_parsing_report"}}
+{"timestamp": "2026-08-25T15:01:47.921198", "stage": "preprocess_report_saved", "payload": {}}
+{"timestamp": "2026-08-25T15:01:47.956293", "stage": "checkpoint", "payload": {"tag": "baseline"}}
+{"timestamp": "2026-08-25T15:01:47.964267", "stage": "report_saved", "payload": {"name": "02_final_report"}}
+{"timestamp": "2026-08-25T15:01:48.158020", "stage": "report_saved", "payload": {"name": "03_parsing_final"}}
+{"timestamp": "2026-08-25T15:01:48.165028", "stage": "report_saved", "payload": {"name": "04_parameters_report"}}
+{"timestamp": "2026-08-25T15:01:48.165997", "stage": "finalize", "payload": {"success": false}}

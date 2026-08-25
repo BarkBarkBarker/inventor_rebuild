@@ -5,7 +5,7 @@
 Postprocessing:
 - чекпоинты;
 - события;
-- цветные HTML/XLSX отчёты;
+- цветные HTML/XLSX отчёты с автоподбором цвета шрифта;
 - отчёт о парсинге/сопоставлении;
 - финальный отчёт по решению.
 """
@@ -57,7 +57,7 @@ MATCH_STATUS_COLORS = {
     "matched_fallback": "#E2EFDA",
     "ambiguous_resolved": "#FFEB9C",
     "unresolved": "#FFC7CE",
-    "not_found": ("#C00000", "#FFFFFF"),
+    "not_found": "#C00000",
     "skipped_invalid": "#D9D9D9",
     "not_processed": "#FFFFFF",
 }
@@ -79,10 +79,10 @@ FAILURE_LABELS = {
 }
 
 FAILURE_COLORS = {
-    "no_influence": ("#C00000", "#FFFFFF"),   # красный
-    "model_break": "#F79646",                 # оранжевый
-    "drawing_break": "#F49AC1",               # розовый
-    "conflict": ("#8B4513", "#FFFFFF"),       # коричневый
+    "no_influence": "#C00000",
+    "model_break": "#F79646",
+    "drawing_break": "#F49AC1",
+    "conflict": "#8B4513",
 }
 
 
@@ -91,32 +91,37 @@ FAILURE_COLORS = {
 # ============================================================
 
 def _hex_color(value: Any) -> str | None:
+    """Приводит цвет к формату RRGGBB."""
     if not value:
         return None
-
     s = str(value).strip().lstrip("#")
-
     if len(s) == 3:
         s = "".join(ch * 2 for ch in s)
-
     if re.fullmatch(r"[0-9A-Fa-f]{6}", s):
         return s.upper()
-
     return None
 
 
-def _color_parts(color: Any) -> tuple[str | None, str | None]:
-    if color is None:
-        return None, None
+def _get_text_color(bg_hex: str | None) -> str:
+    """
+    Автоматически подбирает цвет текста (чёрный или белый) 
+    на основе яркости фона по формуле относительной яркости (WCAG).
+    """
+    bg = _hex_color(bg_hex)
+    if not bg:
+        return "000000"  # По умолчанию чёрный
+    
+    r = int(bg[0:2], 16) / 255.0
+    g = int(bg[2:4], 16) / 255.0
+    b = int(bg[4:6], 16) / 255.0
 
-    if isinstance(color, (tuple, list)):
-        bg = _hex_color(color[0]) if len(color) > 0 and color[0] else None
-        fg = _hex_color(color[1]) if len(color) > 1 and color[1] else None
-    else:
-        bg = _hex_color(color)
-        fg = None
+    def linearize(c):
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
 
-    return bg, fg
+    luminance = 0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b)
+    
+    # Если фон светлый (яркость > 0.4), текст чёрный, иначе белый
+    return "000000" if luminance > 0.4 else "FFFFFF"
 
 
 def _cell(value: Any) -> Any:
@@ -139,58 +144,44 @@ def _save_html_table(
     rows: list[list[Any]],
     row_colors: list[Any] | None = None,
 ) -> None:
-    import html
+    import html as html_lib
 
-    body: list[str] = []
+    body: list[str] = [
+        "<!DOCTYPE html>",
+        "<html lang='ru'>",
+        "<head>",
+        "<meta charset='utf-8'>",
+        f"<title>{html_lib.escape(title)}</title>",
+        "<style>",
+        "body { font-family: Arial, sans-serif; margin: 20px; }",
+        "table { border-collapse: collapse; width: 100%; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }",
+        "th, td { border: 1px solid #ccc; padding: 8px 12px; text-align: left; font-size: 13px; }",
+        "th { background-color: #f2f2f2; position: sticky; top: 0; }",
+        "tr:hover { filter: brightness(0.95); }",
+        "</style>",
+        "</head>",
+        "<body>",
+        f"<h2>{html_lib.escape(title)}</h2>",
+        "<table>",
+    ]
 
-    body.append("<!doctype html>")
-    body.append('<html lang="ru">')
-    body.append("<head>")
-    body.append('<meta charset="utf-8">')
-    body.append(f"<title>{html.escape(title)}</title>")
-    body.append(
-        """
-<style>
-body { font-family: Arial, sans-serif; margin: 16px; }
-table { border-collapse: collapse; width: 100%; }
-th, td { border: 1px solid #999; padding: 4px 6px; font-size: 12px; }
-th { background: #D9D9D9; }
-</style>
-"""
-    )
-    body.append("</head>")
-    body.append("<body>")
-    body.append(f"<h2>{html.escape(title)}</h2>")
-    body.append("<table>")
-
-    header_cells = "".join(f"<th>{html.escape(str(h))}</th>" for h in headers)
+    header_cells = "".join(f"<th>{html_lib.escape(str(h))}</th>" for h in headers)
     body.append(f"<tr>{header_cells}</tr>")
 
     for idx, row in enumerate(rows):
-        color = row_colors[idx] if row_colors and idx < len(row_colors) else None
-        bg, fg = _color_parts(color)
+        bg_color = row_colors[idx] if row_colors and idx < len(row_colors) else None
+        bg_hex = _hex_color(bg_color)
+        fg_hex = _get_text_color(bg_hex)
 
-        style = ""
-
-        if bg:
-            style += f"background:#{bg};"
-
-        if fg:
-            style += f"color:#{fg};"
-
+        style = f"background-color: #{bg_hex}; color: #{fg_hex};" if bg_hex else ""
         style_attr = f' style="{style}"' if style else ""
 
         cells = "".join(
-            f"<td{style_attr}>{html.escape(str('' if x is None else x))}</td>"
-            for x in row
+            f"<td>{html_lib.escape(str('' if x is None else x))}</td>" for x in row
         )
-
         body.append(f"<tr{style_attr}>{cells}</tr>")
 
-    body.append("</table>")
-    body.append("</body>")
-    body.append("</html>")
-
+    body.extend(["</table>", "</body>", "</html>"])
     path.write_text("\n".join(body), encoding="utf-8")
 
 
@@ -203,9 +194,9 @@ def _save_xlsx_table(
 ) -> bool:
     try:
         from openpyxl import Workbook
-        from openpyxl.styles import Font, PatternFill
+        from openpyxl.styles import Font, PatternFill, Alignment
         from openpyxl.utils import get_column_letter
-    except Exception:
+    except ImportError:
         logging.warning("openpyxl не установлен, XLSX отчёт не сохранён")
         return False
 
@@ -215,52 +206,39 @@ def _save_xlsx_table(
 
     ws.append([str(h) for h in headers])
 
-    header_fill = PatternFill(
-        fill_type="solid",
-        start_color="FFD9D9D9",
-        end_color="FFD9D9D9",
-    )
-
+    header_fill = PatternFill(fill_type="solid", start_color="FFD9D9D9", end_color="FFD9D9D9")
+    header_font = Font(bold=True, color="FF000000")
     for cell in ws[1]:
-        cell.font = Font(bold=True)
+        cell.font = header_font
         cell.fill = header_fill
+        cell.alignment = Alignment(horizontal="center", vertical="center")
 
     for row_idx, row in enumerate(rows, start=2):
         ws.append([_cell(x) for x in row])
 
-        color = row_colors[row_idx - 2] if row_colors and row_idx - 2 < len(row_colors) else None
-        bg, fg = _color_parts(color)
+        bg_color = row_colors[row_idx - 2] if row_colors and row_idx - 2 < len(row_colors) else None
+        bg_hex = _hex_color(bg_color)
+        fg_hex = _get_text_color(bg_hex)
 
-        if bg:
-            fill = PatternFill(
-                fill_type="solid",
-                start_color=f"FF{bg}",
-                end_color=f"FF{bg}",
-            )
+        fill = PatternFill(fill_type="solid", start_color=f"FF{bg_hex}", end_color=f"FF{bg_hex}") if bg_hex else None
+        font = Font(color=f"FF{fg_hex}")
 
-            for cell in ws[row_idx]:
+        for cell in ws[row_idx]:
+            if fill:
                 cell.fill = fill
+            cell.font = font
 
-        if fg:
-            font = Font(color=f"FF{fg}")
-
-            for cell in ws[row_idx]:
-                cell.font = font
-
+    # Автоширина колонок
     for col_idx, header in enumerate(headers, start=1):
         max_len = len(str(header))
-
         for row in rows:
             if col_idx - 1 < len(row):
                 max_len = max(max_len, len(str(row[col_idx - 1])))
-
-        width = min(80, max(10, max_len + 2))
+        width = min(60, max(12, max_len + 2))
         ws.column_dimensions[get_column_letter(col_idx)].width = width
 
     wb.save(path)
     return True
-
-
 
 
 # ============================================================
@@ -275,43 +253,7 @@ class Postprocessor:
 
         self.reports_dir.mkdir(parents=True, exist_ok=True)
         self.checkpoints_dir.mkdir(parents=True, exist_ok=True)
-
         self.events_path = self.reports_dir / "events.jsonl"
-
-
-
-    def _build_parameters_report(
-        self,
-        pre: Any,
-        result: Any,
-    ) -> tuple[list[str], list[list[Any]], list[Any]]:
-        headers = ["Параметр", "Статус", "Причина", "Базовое значение", "Единица"]
-
-        status_colors = {
-            "active": "#FFFFFF",
-            "frozen": "#D9D9D9",
-            "blacklisted": "#FFC7CE",
-        }
-
-        rows: list[list[Any]] = []
-        colors: list[Any] = []
-
-        for p in getattr(pre, "parameters", []):
-            status = getattr(result, "parameter_statuses", {}).get(p.name, p.status)
-
-            rows.append([
-                p.name,
-                status,
-                getattr(p, "status_reason", "") or "",
-                round(float(p.baseline_value), 6),
-                p.unit,
-            ])
-            colors.append(status_colors.get(status, "#FFFFFF"))
-
-        return headers, rows, colors
-    # --------------------------------------------------------
-    # events
-    # --------------------------------------------------------
 
     def event(self, stage: str, payload: dict | None = None) -> None:
         item = {
@@ -319,121 +261,64 @@ class Postprocessor:
             "stage": stage,
             "payload": payload or {},
         }
-
         try:
             with self.events_path.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(item, ensure_ascii=False) + "\n")
         except Exception:
             logging.exception("Не удалось записать событие %s", stage)
 
-    # --------------------------------------------------------
-    # checkpoints
-    # --------------------------------------------------------
-
-    def save_checkpoint(
-        self,
-        tag: str,
-        session: Any,
-        pre: Any | None = None,
-    ) -> None:
+    def save_checkpoint(self, tag: str, session: Any, pre: Any | None = None) -> None:
         try:
-            cp_part, cp_drawing = session.save_checkpoint(tag, self.checkpoints_dir)
-
+            cp_files, cp_drawing = session.save_checkpoint(tag, self.checkpoints_dir)
             meta = {
                 "tag": tag,
                 "timestamp": datetime.datetime.now().isoformat(),
-                "part": str(cp_part),
+                "part": str(cp_files[0]) if cp_files else "",
                 "drawing": str(cp_drawing),
+                "files": [str(p) for p in cp_files],
                 "rebuild_count": getattr(session, "rebuild_count", 0),
+                "mode": getattr(session, "mode", "part"),
             }
-
             if pre is not None:
                 meta["targets_count"] = len(pre.targets)
                 meta["parameters_count"] = len(pre.parameters)
 
             (self.checkpoints_dir / f"{tag}.json").write_text(
-                json.dumps(meta, ensure_ascii=False, indent=2),
-                encoding="utf-8",
+                json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
             )
-
             self.event("checkpoint", {"tag": tag})
         except Exception:
             logging.exception("Не удалось сохранить чекпоинт %s", tag)
 
-    # --------------------------------------------------------
-    # table saving
-    # --------------------------------------------------------
-
-    def _save_table(
-        self,
-        name: str,
-        title: str,
-        headers: list[str],
-        rows: list[list[Any]],
-        row_colors: list[Any] | None = None,
-    ) -> None:
+    def _save_table(self, name: str, title: str, headers: list[str], rows: list[list[Any]], row_colors: list[Any] | None = None) -> None:
         html_path = self.reports_dir / f"{name}.html"
         xlsx_path = self.reports_dir / f"{name}.xlsx"
-
         try:
             _save_html_table(html_path, title, headers, rows, row_colors)
         except Exception:
             logging.exception("Не удалось сохранить HTML отчёт %s", name)
-
         try:
             _save_xlsx_table(xlsx_path, title, headers, rows, row_colors)
         except Exception:
             logging.exception("Не удалось сохранить XLSX отчёт %s", name)
-
         self.event("report_saved", {"name": name})
 
-    # --------------------------------------------------------
-    # parsing / matching report
-    # --------------------------------------------------------
-
-    def _build_parsing_report(
-        self,
-        pre: Any,
-        include_final: bool = False,
-    ) -> tuple[list[str], list[list[Any]], list[Any]]:
+    def _build_parsing_report(self, pre: Any, include_final: bool = False) -> tuple[list[str], list[list[Any]], list[Any]]:
         headers = [
-            "Строка Excel",
-            "Вид из таблицы",
-            "Было (текст)",
-            "Стало (текст)",
-            "Номинал было",
-            "Номинал стало",
-            "Диапазон",
-            "Найденный размер",
-            "Лист",
-            "Вид на чертеже",
-            "Текущее значение",
-            "Прямой параметр",
-            "Статус",
+            "Строка Excel", "Вид из таблицы", "Было (текст)", "Стало (текст)",
+            "Номинал было", "Номинал стало", "Диапазон", "Найденный размер",
+            "Лист", "Вид на чертеже", "Текущее значение", "Прямой параметр", "Статус"
         ]
-
         if include_final:
-            headers.extend([
-                "Факт после решения",
-                "Статус решения",
-            ])
+            headers.extend(["Факт после решения", "Статус решения"])
 
         rows: list[list[Any]] = []
         colors: list[Any] = []
 
-        match_by_index = {
-            m.table_index: m
-            for m in getattr(pre, "match_results", [])
-        }
-
-        target_by_excel_row = {
-            t.table_row: t
-            for t in getattr(pre, "targets", [])
-        }
+        match_by_index = {m.table_index: m for m in getattr(pre, "match_results", [])}
 
         for table_index, table_row in enumerate(getattr(pre, "table_rows", [])):
             match = match_by_index.get(table_index)
-
             parse_status = getattr(table_row, "parse_status", "ok")
 
             if match is not None:
@@ -446,215 +331,118 @@ class Postprocessor:
             if status == "ok":
                 status = "not_processed"
 
-            label = MATCH_STATUS_LABELS.get(status)
-            if label is None:
-                label = PARSE_STATUS_LABELS.get(status, status)
+            label = MATCH_STATUS_LABELS.get(status, PARSE_STATUS_LABELS.get(status, status))
+            color = MATCH_STATUS_COLORS.get(status, PARSE_STATUS_COLORS.get(status, "#FFFFFF"))
 
-            color = MATCH_STATUS_COLORS.get(status)
-            if color is None:
-                color = PARSE_STATUS_COLORS.get(status, "#FFFFFF")
-
-            drawing_text = ""
-            drawing_sheet = ""
-            drawing_view = ""
-            current_value = ""
-
-            if (
-                match is not None
-                and match.drawing_index is not None
-                and 0 <= match.drawing_index < len(getattr(pre, "drawing_dimensions", []))
-            ):
+            drawing_text, drawing_sheet, drawing_view, current_value = "", "", "", ""
+            if match is not None and match.drawing_index is not None and 0 <= match.drawing_index < len(getattr(pre, "drawing_dimensions", [])):
                 dim = pre.drawing_dimensions[match.drawing_index]
-                drawing_text = dim.text
-                drawing_sheet = dim.sheet
-                drawing_view = dim.view_name
-                current_value = dim.value
+                drawing_text, drawing_sheet, drawing_view, current_value = dim.text, dim.sheet, dim.view_name, dim.value
 
-            target = target_by_excel_row.get(table_row.row)
-
-            direct_parameter = ""
-            final_value = ""
-            final_status = ""
-
-            if target is not None:
-                direct_parameter = getattr(target, "direct_parameter", "") or ""
-                final_value = target.final_value
-                final_status = target.status
-
+            target = next((t for t in getattr(pre, "targets", []) if t.table_row == table_row.row), None)
+            direct_param = getattr(target, "direct_parameter", "") or "" if target else ""
+            
             range_text = ""
-            if table_row.new.has_range or table_row.has_explicit_range:
-                if table_row.new.min_value is not None and table_row.new.max_value is not None:
-                    range_text = (
-                        f"{table_row.new.min_value:.6g} ... {table_row.new.max_value:.6g}"
-                    )
+            if table_row.new.min_value is not None and table_row.new.max_value is not None:
+                range_text = f"{table_row.new.min_value:.6g} ... {table_row.new.max_value:.6g}"
 
-            row = [
-                table_row.row,
-                table_row.view_name,
-                table_row.raw_old,
-                table_row.raw_new,
-                table_row.old.nominal,
-                table_row.new.nominal,
-                range_text,
-                drawing_text,
-                drawing_sheet,
-                drawing_view,
-                current_value,
-                direct_parameter,
-                label,
+            row_data = [
+                table_row.row, table_row.view_name, table_row.raw_old, table_row.raw_new,
+                table_row.old.nominal, table_row.new.nominal, range_text, drawing_text,
+                drawing_sheet, drawing_view, current_value, direct_param, label
             ]
 
             if include_final:
-                row.extend([final_value, final_status])
+                final_val = target.final_value if target else None
+                final_stat = target.status if target else ""
+                row_data.extend([final_val, final_stat])
 
-            rows.append(row)
+            rows.append(row_data)
             colors.append(color)
 
         return headers, rows, colors
 
-    # --------------------------------------------------------
-    # final report
-    # --------------------------------------------------------
-
-    def _build_final_report(
-        self,
-        pre: Any,
-        result: Any,
-    ) -> tuple[list[str], list[list[Any]], list[Any]]:
-        headers = [
-            "Строка Excel",
-            "Размер",
-            "Лист",
-            "Вид",
-            "Исходное",
-            "Цель",
-            "Диапазон",
-            "Факт",
-            "Ошибка",
-            "Прямой параметр",
-            "Статус",
-        ]
-
+    def _build_final_report(self, pre: Any, result: Any) -> tuple[list[str], list[list[Any]], list[Any]]:
+        headers = ["Строка Excel", "Размер", "Лист", "Вид", "Исходное", "Цель", "Диапазон", "Факт", "Ошибка", "Прямой параметр", "Статус"]
         rows: list[list[Any]] = []
         colors: list[Any] = []
 
         for target in getattr(pre, "targets", []):
-            low = float(target.target_min)
-            high = float(target.target_max)
+            low, high = float(target.target_min), float(target.target_max)
             has_range = bool(target.has_explicit_range)
             range_text = f"{low:.6g} ... {high:.6g}" if has_range else ""
             final_value = target.final_value
-            direct = getattr(target, "direct_parameter", "") or ""
+            direct_param = getattr(target, "direct_parameter", "") or ""
             category = getattr(target, "failure_category", "") or ""
-
-            def failure_or_default() -> tuple[str, Any]:
-                if category:
-                    return (
-                        FAILURE_LABELS.get(category, "Вне диапазона"),
-                        FAILURE_COLORS.get(category, "#FFC7CE"),
-                    )
-                return "Вне диапазона", "#FFC7CE"
 
             if final_value is None:
                 error = None
                 if target.status == "orphaned":
-                    label = "Размер потерян"
-                    color = FINAL_STATUS_COLORS[label]
+                    label, color = "Размер потерян", FINAL_STATUS_COLORS["Размер потерян"]
                 elif category:
-                    label, color = failure_or_default()
+                    label = FAILURE_LABELS.get(category, "Вне диапазона")
+                    color = FAILURE_COLORS.get(category, "#FFC7CE")
                 else:
-                    label = "Нет результата"
-                    color = "#D9D9D9"
+                    label, color = "Нет результата", FINAL_STATUS_COLORS["Нет результата"]
             else:
                 final_value = float(final_value)
                 error = abs(final_value - float(target.target_value))
-
                 if has_range:
                     if low <= final_value <= high:
-                        if error <= 0.1:
-                            label, color = "Попал в центр", "#C6EFCE"
+                        center_tol = max(1e-3, 0.02 * (high - low))
+                        if error <= center_tol:
+                            label, color = "Попал в центр", FINAL_STATUS_COLORS["Попал в центр"]
                         else:
-                            label, color = "В диапазоне", "#FFEB9C"
+                            label, color = "В диапазоне", FINAL_STATUS_COLORS["В диапазоне"]
                     else:
-                        label, color = failure_or_default()
+                        if category:
+                            label = FAILURE_LABELS.get(category, "Вне диапазона")
+                            color = FAILURE_COLORS.get(category, "#FFC7CE")
+                        else:
+                            label, color = "Вне диапазона", FINAL_STATUS_COLORS["Вне диапазона"]
                 else:
-                    # Без явного диапазона: зелёный только при ошибке <= 0.1
-                    if error <= 0.1:
-                        label, color = "Попал в центр", "#C6EFCE"
+                    # Для размеров без явного диапазона считаем допуском ±1% или ±0.01
+                    band = max(0.01, abs(float(target.target_value)) * 0.01)
+                    if abs(final_value - float(target.target_value)) <= band:
+                        label, color = "Попал в центр", FINAL_STATUS_COLORS["Попал в центр"]
                     else:
-                        label, color = failure_or_default()
+                        label, color = "Вне диапазона", FINAL_STATUS_COLORS["Вне диапазона"]
 
             rows.append([
-                target.table_row,
-                target.text,
-                target.sheet,
-                target.view_name,
-                target.current_value,
-                target.target_value,
-                range_text,
-                final_value,
-                error,
-                direct,
-                label,
+                target.table_row, target.text, target.sheet, target.view_name,
+                target.current_value, target.target_value, range_text, final_value,
+                error, direct_param, label
             ])
             colors.append(color)
 
         return headers, rows, colors
 
-    # --------------------------------------------------------
-    # reports
-    # --------------------------------------------------------
+    def _build_parameters_report(self, pre: Any, result: Any) -> tuple[list[str], list[list[Any]], list[Any]]:
+        headers = ["Параметр", "Статус", "Причина", "Базовое значение", "Единица"]
+        rows, colors = [], []
+        status_colors = {"active": "#FFFFFF", "frozen": "#D9D9D9", "blacklisted": "#FFC7CE"}
+
+        for p in getattr(pre, "parameters", []):
+            status = getattr(result, "parameter_statuses", {}).get(p.name, p.status)
+            rows.append([p.name, status, getattr(p, "status_reason", "") or "", round(float(p.baseline_value), 6), p.unit])
+            colors.append(status_colors.get(status, "#FFFFFF"))
+
+        return headers, rows, colors
 
     def save_preprocess_report(self, pre: Any) -> None:
         headers, rows, colors = self._build_parsing_report(pre, include_final=False)
-
-        self._save_table(
-            "01_parsing_report",
-            "Отчёт о парсинге и сопоставлении таблицы",
-            headers,
-            rows,
-            colors,
-        )
-
+        self._save_table("01_parsing_report", "Отчёт о парсинге и сопоставлении таблицы", headers, rows, colors)
         self.event("preprocess_report_saved")
 
-    def finalize(
-        self,
-        pre: Any,
-        session: Any,
-        result: Any,
-    ) -> None:
-        # Финальный отчёт по решению
+    def finalize(self, pre: Any, session: Any, result: Any) -> None:
         headers, rows, colors = self._build_final_report(pre, result)
+        self._save_table("02_final_report", "Финальный отчёт по размерам", headers, rows, colors)
 
-        self._save_table(
-            "02_final_report",
-            "Финальный отчёт по размерам",
-            headers,
-            rows,
-            colors,
-        )
-
-        # Финальный парсинг/сопоставление уже с результатом решения
         headers, rows, colors = self._build_parsing_report(pre, include_final=True)
-
-        self._save_table(
-            "03_parsing_final",
-            "Парсинг и сопоставление после решения",
-            headers,
-            rows,
-            colors,
-        )
+        self._save_table("03_parsing_final", "Парсинг и сопоставление после решения", headers, rows, colors)
 
         headers, rows, colors = self._build_parameters_report(pre, result)
-
-        self._save_table(
-            "04_parameters_report",
-            "Статусы параметров модели",
-            headers,
-            rows,
-            colors,
-        )
+        self._save_table("04_parameters_report", "Статусы параметров модели", headers, rows, colors)
 
         summary = {
             "timestamp": datetime.datetime.now().isoformat(),
@@ -665,33 +453,17 @@ class Postprocessor:
             "target_statuses": list(getattr(result, "target_statuses", [])),
             "deltas": dict(getattr(result, "deltas", {})),
         }
-
-        (self.reports_dir / "final_report.json").write_text(
-            json.dumps(summary, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-
+        (self.reports_dir / "final_report.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
         self.event("finalize", {"success": summary["success"]})
 
-        # Console summary по финальному отчёту
-        counts: dict[str, int] = {}
-
-        for row in rows:
-            # rows here are parsing_final rows; better use final report rows
-            pass
-
         final_headers, final_rows, final_colors = self._build_final_report(pre, result)
-
         counts = {}
-
         for row in final_rows:
             status = str(row[-1])
             counts[status] = counts.get(status, 0) + 1
 
-        print("Итог по целевым размерам:")
-
+        print("\n=== Итог по целевым размерам ===")
         for status, count in sorted(counts.items()):
             print(f"  {status}: {count}")
-
-        print("Отчёты:", self.reports_dir)
-        print("Чекпоинты:", self.checkpoints_dir)
+        print(f"Отчёты сохранены в: {self.reports_dir}")
+        print(f"Чекпоинты сохранены в: {self.checkpoints_dir}\n")
