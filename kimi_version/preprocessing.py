@@ -222,35 +222,44 @@ class InventorSession:
 
         return primary, drawing, table
 
+    # --------------------------------------------------------
+    # files / open
+    # --------------------------------------------------------
     def open(self) -> None:
-        """
-        Главная точка входа. Делегирует открытие в зависимости от режима.
-        """
+        import time
         import pythoncom
         import win32com.client
 
         pythoncom.CoInitialize()
 
-        # Используем DispatchEx, чтобы гарантированно создать новый экземпляр
-        # и не подключаться к "зомби"-процессам Inventor.
+        # DispatchEx всегда создаёт новый экземпляр, не цепляясь к зомби
         self.app = win32com.client.DispatchEx("Inventor.Application")
-        self.app.Visible = self.visible
-        
+        for _ in range(60):
+            try:
+                self.app.Visible = bool(self.visible)
+                break
+            except Exception:
+                time.sleep(0.5)
         try:
             self.app.SilentOperation = True
         except Exception:
             pass
-        try:
-            self.app.ScreenUpdating = False
-        except Exception:
-            pass
+        if not self.visible:
+            try:
+                self.app.ScreenUpdating = False
+            except Exception:
+                pass
 
         if self.mode == "assembly":
             self._open_assembly()
         else:
             self._open_part()
 
-        # Финализация: сохраняем состояние после открытия
+        try:
+            self.app.Visible = bool(self.visible)
+        except Exception:
+            pass
+
         try:
             self.drawing.Save()
         except Exception:
@@ -261,12 +270,13 @@ class InventorSession:
 
     def _open_part(self) -> None:
         """Логика для одиночной детали (.ipt)."""
+        import win32com.client
+
         shutil.copy2(self.part_path, self.work_part)
         shutil.copy2(self.drawing_path, self.work_drawing)
 
-        self.part = self.app.Documents.Open(str(self.work_part), True)
-        self.drawing = self.app.Documents.Open(str(self.work_drawing), True)
-
+        self.part = self.app.Documents.Open(str(self.work_part), self.visible)
+        self.drawing = self.app.Documents.Open(str(self.work_drawing), self.visible)
         try:
             self.part = win32com.client.CastTo(self.part, "PartDocument")
         except Exception:
@@ -276,91 +286,405 @@ class InventorSession:
         except Exception:
             pass
 
-        self._replace_drawing_reference(self.part_path, self.work_part)
+        # Безусловно направляем ВСЕ виды на рабочую деталь.
+        # Лечит также «испорченный» исходный чертёж, который ссылается
+        # на старые _fit_work-копии. Никакого mapping здесь не нужно.
+        self._force_drawing_references_to(self.work_part)
+
         self.work_files = [self.work_part]
-        self.part_documents = [self.part] # Для единообразия с assembly
+        self.part_documents = [self.part]
+        self.assembly_documents = []
 
     def _open_assembly(self) -> None:
-        """
-        Логика для сборки (.iam).
-        Использует безопасный подход: копирование файлов + ReplaceReference.
-        """
+        """Логика для сборки (.iam): копия всех файлов + ReplaceReference."""
         import win32com.client
 
-        # 1. Открываем оригинал, чтобы собрать граф документов
-        original_top = self.app.Documents.Open(str(self.part_path), True)
-        
-        docs_depth: list[tuple[Any, int]] = []
-        seen: set[str] = set()
-        stack: list[tuple[Any, int]] = [(original_top, 0)]
+        original_top = self.app.Documents.Open(str(self.part_path), self.visible)
+        files = self._collect_referenced_files(original_top)
+        logging.info("Документов в графе сборки: %s", len(files))
 
-        while stack:
-            doc, depth = stack.pop()
-            fn = _com_text(_com_get(doc, "FullFileName", ""))
-            key = fn.lower()
-            if not fn or key in seen:
-                continue
-            seen.add(key)
-            docs_depth.append((doc, depth))
-            if key.endswith(".iam"):
-                for ref in _iter_com_collection(_com_get(doc, "ReferencedDocuments")):
-                    stack.append((ref, depth + 1))
-
-        logging.info("Документов в графе сборки: %s", len(docs_depth))
-
-        # 2. Копируем все файлы в рабочую папку (без SaveAs, чтобы не грузить COM)
         used_names: set[str] = set()
-        mapping: dict[str, Path] = {} # original_path_lower -> work_path
-
-        for doc, depth in sorted(docs_depth, key=lambda item: -item[1]):
-            src = Path(_com_text(_com_get(doc, "FullFileName", "")))
+        mapping: dict[str, Path] = {}
+        for src in files:
             name = src.name
             if name in used_names:
                 name = f"{src.parent.name}_{name}"
             used_names.add(name)
-            
             dst = self.work_dir / name
-            mapping[src.resolve().as_posix().lower()] = dst
-            
             try:
                 shutil.copy2(src, dst)
             except Exception:
                 logging.exception("Не удалось скопировать файл сборки: %s", src)
+                continue
+            mapping[src.resolve().as_posix().lower()] = dst
 
         self.work_files = list(mapping.values())
-        self.work_part = mapping[self.part_path.resolve().as_posix().lower()]
+        self.work_part = mapping.get(
+            self.part_path.resolve().as_posix().lower(),
+            self.work_dir / self.part_path.name,
+        )
 
-        # Закрываем оригинал, он больше не нужен
         try:
             original_top.Close(True)
         except Exception:
             pass
 
-        # 3. Открываем рабочие копии
-        self.part = self.app.Documents.Open(str(self.work_part), True)
+        self.part = self.app.Documents.Open(str(self.work_part), self.visible)
         try:
             self.part = win32com.client.CastTo(self.part, "AssemblyDocument")
         except Exception:
             pass
 
-        # 4. Переназначаем ссылки внутри сборки на рабочие копии
         self._replace_all_references(mapping)
-
-        # 5. Собираем список открытых документов деталей для последующей работы
         self._collect_documents()
 
-        # 6. Открываем чертёж
         shutil.copy2(self.drawing_path, self.work_drawing)
-        self.drawing = self.app.Documents.Open(str(self.work_drawing), True)
+        self.drawing = self.app.Documents.Open(str(self.work_drawing), self.visible)
         try:
             self.drawing = win32com.client.CastTo(self.drawing, "DrawingDocument")
         except Exception:
             pass
 
-        # Переназначаем ссылки в чертеже
         self._replace_drawing_references(mapping)
 
+    def _collect_referenced_files(self, top: Any) -> list[Path]:
+        files: list[Path] = []
+        seen: set[str] = set()
+        stack = [top]
+        while stack:
+            doc = stack.pop()
+            fn = _com_text(_com_get(doc, "FullFileName", ""))
+            key = fn.lower()
+            if not fn or key in seen:
+                continue
+            seen.add(key)
+            try:
+                files.append(Path(fn))
+            except Exception:
+                continue
+            if key.endswith(".iam"):
+                for ref in _iter_com_collection(_com_get(doc, "ReferencedDocuments")):
+                    stack.append(ref)
+        return files
+
     def _collect_documents(self) -> None:
+        import win32com.client
+
+        self.part_documents = []
+        self.assembly_documents = []
+        seen: set[str] = set()
+        for path in self.work_files:
+            suffix = path.suffix.lower()
+            if suffix not in (".ipt", ".iam"):
+                continue
+            key = path.resolve().as_posix().lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            try:
+                doc = self.app.Documents.Open(str(path), self.visible)
+            except Exception:
+                logging.exception("Не удалось открыть документ: %s", path)
+                continue
+            try:
+                if suffix == ".ipt":
+                    doc = win32com.client.CastTo(doc, "PartDocument")
+                else:
+                    doc = win32com.client.CastTo(doc, "AssemblyDocument")
+            except Exception:
+                pass
+            if suffix == ".ipt":
+                self.part_documents.append(doc)
+            else:
+                self.assembly_documents.append(doc)
+        logging.info(
+            "Документы для сбора параметров: деталей=%s, сборок=%s",
+            len(self.part_documents),
+            len(self.assembly_documents),
+        )
+
+    def _replace_all_references(self, mapping: dict[str, Path]) -> None:
+        replaced = 0
+        verified = 0
+        mapped_values = {p.resolve().as_posix().lower() for p in mapping.values()}
+        seen: set[str] = set()
+        stack = [self.part]
+        while stack:
+            doc = stack.pop()
+            fn = _com_text(_com_get(doc, "FullFileName", "")).lower()
+            if fn in seen:
+                continue
+            seen.add(fn)
+            comp_def = _com_get(doc, "ComponentDefinition")
+            descriptors = _com_get(comp_def, "ReferencedDocumentDescriptors")
+            for desc in _iter_com_collection(descriptors):
+                rfd = _com_get(desc, "ReferencedFileDescriptor")
+                if rfd is None:
+                    continue
+                current = _com_text(_com_get(rfd, "FullFileName"))
+                if not current:
+                    continue
+                try:
+                    cur_key = Path(current).resolve().as_posix().lower()
+                except Exception:
+                    cur_key = current.lower()
+                if cur_key in mapped_values:
+                    verified += 1
+                elif cur_key in mapping:
+                    try:
+                        rfd.ReplaceReference(str(mapping[cur_key].resolve()))
+                        replaced += 1
+                    except Exception:
+                        logging.exception("Не удалось заменить ссылку в сборке: %s", current)
+            for ref in _iter_com_collection(_com_get(doc, "ReferencedDocuments")):
+                stack.append(ref)
+        logging.info("Ссылки сборок: заменено=%s, уже на рабочих копиях=%s", replaced, verified)
+
+    def _replace_drawing_references(self, mapping: dict[str, Path]) -> None:
+        replaced = 0
+        verified = 0
+        mapped_values = {p.resolve().as_posix().lower() for p in mapping.values()}
+        sheets = _com_get(self.drawing, "Sheets")
+        for sheet in _iter_com_collection(sheets):
+            for view in _iter_com_collection(_com_get(sheet, "DrawingViews")):
+                descriptor = _com_get(view, "ReferencedDocumentDescriptor")
+                if descriptor is None:
+                    continue
+                referenced_file = _com_get(descriptor, "ReferencedFileDescriptor")
+                if referenced_file is None:
+                    continue
+                current_name = _com_text(_com_get(referenced_file, "FullFileName"))
+                if not current_name:
+                    current_name = _com_text(_com_get(descriptor, "FullDocumentName"))
+                if not current_name:
+                    continue
+                try:
+                    current_resolved = Path(current_name).resolve().as_posix().lower()
+                except Exception:
+                    current_resolved = current_name.lower()
+                if current_resolved in mapped_values:
+                    verified += 1
+                elif current_resolved in mapping:
+                    try:
+                        referenced_file.ReplaceReference(str(mapping[current_resolved].resolve()))
+                        replaced += 1
+                    except Exception:
+                        logging.exception("Не удалось заменить ссылку вида: %s", current_name)
+        logging.info("Ссылки чертежа (сборка): заменено=%s, уже на рабочих копиях=%s", replaced, verified)
+
+    def _force_drawing_references_to(self, new_part: Path) -> int:
+        """Безусловно направляет ВСЕ виды чертежа на new_part (part-режим)."""
+        replaced = 0
+        new_resolved = Path(new_part).resolve().as_posix().lower()
+        sheets = _com_get(self.drawing, "Sheets")
+        for sheet in _iter_com_collection(sheets):
+            for view in _iter_com_collection(_com_get(sheet, "DrawingViews")):
+                descriptor = _com_get(view, "ReferencedDocumentDescriptor")
+                if descriptor is None:
+                    continue
+                referenced_file = _com_get(descriptor, "ReferencedFileDescriptor")
+                if referenced_file is None:
+                    continue
+                current = _com_text(_com_get(referenced_file, "FullFileName"))
+                try:
+                    cur_key = Path(current).resolve().as_posix().lower()
+                except Exception:
+                    cur_key = current.lower()
+                if cur_key == new_resolved:
+                    continue
+                try:
+                    referenced_file.ReplaceReference(str(Path(new_part).resolve()))
+                    replaced += 1
+                except Exception:
+                    logging.exception("Не удалось заменить ссылку вида: %s", current)
+        logging.info(
+            "Ссылки чертежа принудительно направлены на %s: заменено=%s",
+            Path(new_part).name,
+            replaced,
+        )
+        return replaced
+
+    def _replace_drawing_reference(self, old_part: Path, new_part: Path) -> None:
+        """Обёртка для чекпоинтов: старый формат вызова с двумя аргументами."""
+        mapping = {
+            Path(old_part).resolve().as_posix().lower(): Path(new_part),
+        }
+        self._replace_drawing_references(mapping)
+
+
+    def _read_dim_value(self, dim_record: Any, unit: str) -> float | None:
+        dim = dim_record.dim
+        model_value = _com_get(dim, "ModelValue", None)
+        if model_value is None:
+            model_value = _com_get(dim, "Value", None)
+        try:
+            factor = 180.0 / math.pi if unit == "deg" else 10.0
+            return float(model_value) * factor
+        except Exception:
+            return None
+
+    def apply_target_tolerances(self, targets) -> int:
+        """Очищает все допуски и наносит диапазоны из таблицы от ЖИВОГО значения."""
+        fresh_dims = tm.process_drawing(self.drawing, debug_print=False)
+        self.drawing_dimensions = fresh_dims
+
+        cleared = 0
+        for dim_record in fresh_dims:
+            tolerance = _com_get(dim_record.dim, "Tolerance", None)
+            if tolerance is None:
+                continue
+            try:
+                tolerance.SetToDefault()
+                cleared += 1
+            except Exception:
+                logging.exception("Не удалось сбросить допуск размера %s", dim_record.text)
+
+        assigned: set[int] = set()
+        applied = 0
+        for target in targets:
+            if not getattr(target, "has_explicit_range", False):
+                continue
+            low = min(float(target.target_min), float(target.target_max))
+            high = max(float(target.target_min), float(target.target_max))
+            if high - low < 1e-12:
+                continue
+
+            t_radius = tm._is_radius(target.text)
+            t_diameter = tm._is_diameter(target.text)
+            t_chamfer = tm._is_chamfer(target.text)
+            reference = (
+                target.final_value
+                if target.final_value is not None
+                else target.current_value
+            )
+
+            candidates = []
+            for idx, dim_record in enumerate(fresh_dims):
+                if idx in assigned:
+                    continue
+                if dim_record.unit != target.unit:
+                    continue
+                if dim_record.is_radius != t_radius:
+                    continue
+                if dim_record.is_diameter != t_diameter:
+                    continue
+                if dim_record.is_chamfer != t_chamfer:
+                    continue
+                if (
+                    target.view_name
+                    and dim_record.view_name
+                    and dim_record.view_name != target.view_name
+                ):
+                    continue
+                live = self._read_dim_value(dim_record, target.unit)
+                if live is None:
+                    continue
+                candidates.append((abs(live - float(reference)), idx, live))
+
+            if not candidates:
+                logging.warning(
+                    "Не найден размер на чертеже для допуска: строка %s, %s",
+                    target.table_row, target.text,
+                )
+                continue
+
+            candidates.sort(key=lambda item: item[0])
+            _, idx, live = candidates[0]
+            assigned.add(idx)
+            dim_record = fresh_dims[idx]
+            target.drawing_index = idx
+            target.final_value = live
+
+            tolerance = _com_get(dim_record.dim, "Tolerance", None)
+            if tolerance is None:
+                continue
+            factor = math.pi / 180.0 if target.unit == "deg" else 0.1
+            try:
+                tolerance.SetToDeviation((high - live) * factor, (low - live) * factor)
+                applied += 1
+            except Exception:
+                logging.exception("Не удалось применить допуск к размеру %s", dim_record.text)
+
+        try:
+            self.drawing.Update2(True)
+        except Exception:
+            try:
+                self.drawing.Update()
+            except Exception:
+                logging.exception("Не удалось обновить чертёж после допусков")
+        try:
+            self.drawing.Save()
+        except Exception:
+            logging.exception("Не удалось сохранить чертёж после допусков")
+
+        logging.info(
+            "Допуски итогового чертежа: сброшено=%s, нанесено по таблице=%s",
+            cleared, applied,
+        )
+        return applied
+
+
+        """
+        Логика для сборки (.iam):
+        1) открыть оригинал и собрать граф документов;
+        2) скопировать все файлы в рабочую папку (без SaveAs);
+        3) открыть рабочие копии и переназначить ссылки ReplaceReference;
+        4) открыть рабочий чертёж и переназначить его ссылки.
+        """
+        import win32com.client
+
+        # 1. Граф оригинала
+        original_top = self.app.Documents.Open(str(self.part_path), bool(self.visible))
+        files = self._collect_referenced_files(original_top)
+        logging.info("Документов в графе сборки: %s", len(files))
+
+        # 2. Копирование всех файлов в work_dir
+        used_names: set[str] = set()
+        mapping: dict[str, Path] = {}
+        for src in files:
+            name = src.name
+            if name in used_names:
+                name = f"{src.parent.name}_{name}"
+            used_names.add(name)
+            dst = self.work_dir / name
+            try:
+                shutil.copy2(src, dst)
+            except Exception:
+                logging.exception("Не удалось скопировать файл сборки: %s", src)
+                continue
+            mapping[src.resolve().as_posix().lower()] = dst
+
+        self.work_files = list(mapping.values())
+        self.work_part = mapping.get(
+            self.part_path.resolve().as_posix().lower(),
+            self.work_dir / self.part_path.name,
+        )
+
+        # Оригинал больше не нужен — закрываем, чтобы не плодить окна и ссылки.
+        try:
+            original_top.Close(True)
+        except Exception:
+            pass
+
+        # 3. Рабочая сборка + переназначение ссылок внутри
+        self.part = self.app.Documents.Open(str(self.work_part), bool(self.visible))
+        try:
+            self.part = win32com.client.CastTo(self.part, "AssemblyDocument")
+        except Exception:
+            pass
+        self._replace_all_references(mapping)
+        self._collect_documents()
+
+        # 4. Рабочий чертёж + переназначение его ссылок
+        shutil.copy2(self.drawing_path, self.work_drawing)
+        self.drawing = self.app.Documents.Open(str(self.work_drawing), bool(self.visible))
+        try:
+            self.drawing = win32com.client.CastTo(self.drawing, "DrawingDocument")
+        except Exception:
+            pass
+        self._replace_drawing_references(mapping)
+
+
         """Собирает ссылки на все открытые документы деталей и подсборок."""
         self.part_documents = []
         self.assembly_documents = []
@@ -397,93 +721,16 @@ class InventorSession:
             len(self.assembly_documents),
         )
 
-    def _replace_all_references(self, mapping: dict[str, Path]) -> None:
-        """Рекурсивно переназначает ссылки в сборках на рабочие копии."""
-        replaced = 0
-        verified = 0
-        mapped_values = {p.resolve().as_posix().lower() for p in mapping.values()}
-        seen: set[str] = set()
-        stack = [self.part]
 
-        while stack:
-            doc = stack.pop()
-            fn = _com_text(_com_get(doc, "FullFileName", "")).lower()
-            if fn in seen:
-                continue
-            seen.add(fn)
-
-            comp_def = _com_get(doc, "ComponentDefinition")
-            descriptors = _com_get(comp_def, "ReferencedDocumentDescriptors")
-            
-            for desc in _iter_com_collection(descriptors):
-                rfd = _com_get(desc, "ReferencedFileDescriptor")
-                if rfd is None:
-                    continue
-                
-                current = _com_text(_com_get(rfd, "FullFileName"))
-                if not current:
-                    continue
-                
-                try:
-                    cur_key = Path(current).resolve().as_posix().lower()
-                except Exception:
-                    cur_key = current.lower()
-
-                if cur_key in mapped_values:
-                    verified += 1
-                elif cur_key in mapping:
-                    try:
-                        rfd.ReplaceReference(str(mapping[cur_key].resolve()))
-                        replaced += 1
-                    except Exception:
-                        logging.exception("Не удалось заменить ссылку в сборке: %s", current)
-
-            # Рекурсия в дочерние документы
-            for ref in _iter_com_collection(_com_get(doc, "ReferencedDocuments")):
-                stack.append(ref)
-
-        logging.info("Ссылки сборок: заменено=%s, уже на рабочих копиях=%s", replaced, verified)
-
-    def _replace_drawing_references(self, mapping: dict[str, Path]) -> None:
-        """Переназначает ссылки в чертеже на рабочие копии."""
-        replaced = 0
-        verified = 0
-        mapped_values = {p.resolve().as_posix().lower() for p in mapping.values()}
-
-        sheets = _com_get(self.drawing, "Sheets")
-        for sheet in _iter_com_collection(sheets):
-            views = _com_get(sheet, "DrawingViews")
-            for view in _iter_com_collection(views):
-                descriptor = _com_get(view, "ReferencedDocumentDescriptor")
-                if descriptor is None:
-                    continue
-                
-                referenced_file = _com_get(descriptor, "ReferencedFileDescriptor")
-                if referenced_file is None:
-                    continue
-                
-                current_name = _com_text(_com_get(referenced_file, "FullFileName"))
-                if not current_name:
-                    current_name = _com_text(_com_get(descriptor, "FullDocumentName"))
-                if not current_name:
-                    continue
-
-                try:
-                    current_resolved = Path(current_name).resolve().as_posix().lower()
-                except Exception:
-                    current_resolved = current_name.lower()
-
-                if current_resolved in mapped_values:
-                    verified += 1
-                elif current_resolved in mapping:
-                    try:
-                        referenced_file.ReplaceReference(str(mapping[current_resolved].resolve()))
-                        replaced += 1
-                    except Exception:
-                        logging.exception("Не удалось заменить ссылку вида: %s", current_name)
-
-        logging.info("Ссылки чертежа: заменено=%s, уже на рабочих копиях=%s", replaced, verified)
-
+        """
+        Обёртка для part-режима и чекпоинтов.
+        Переводит вызов с двумя аргументами в формат словаря (mapping),
+        который ожидает универсальный метод _replace_drawing_references.
+        """
+        mapping = {
+            Path(old_part).resolve().as_posix().lower(): Path(new_part),
+        }
+        self._replace_drawing_references(mapping)
     # --------------------------------------------------------
     # rebuild / health
     # --------------------------------------------------------
@@ -804,6 +1051,31 @@ class InventorSession:
     # drawing dimensions / targets
     # --------------------------------------------------------
 
+    def _force_drawing_references_to(self, new_part: Path) -> int:
+        """Безусловно перенаправляет ВСЕ виды чертежа на указанный файл."""
+        replaced = 0
+        new_resolved = Path(new_part).resolve()
+        sheets = _com_get(self.drawing, "Sheets")
+        for sheet in _iter_com_collection(sheets):
+            for view in _iter_com_collection(_com_get(sheet, "DrawingViews")):
+                descriptor = _com_get(view, "ReferencedDocumentDescriptor")
+                if descriptor is None:
+                    continue
+                referenced_file = _com_get(descriptor, "ReferencedFileDescriptor")
+                if referenced_file is None:
+                    continue
+                try:
+                    referenced_file.ReplaceReference(str(new_resolved))
+                    replaced += 1
+                except Exception:
+                    logging.exception("Не удалось принудительно заменить ссылку вида")
+        logging.info(
+            "Ссылки чертежа принудительно направлены на %s: видов=%d",
+            new_resolved.name, replaced,
+        )
+        return replaced
+
+
     def read_drawing_dimensions(self) -> list[tm.DrawingDimension]:
         dims = tm.process_drawing(self.drawing, debug_print=False)
         self.drawing_dimensions = dims
@@ -1030,6 +1302,7 @@ def prepare(folder, visible=True, match_tol=0.02, auto_resolve=True, default_ran
     session.open()
     parameters = session.list_parameters()
     drawing_dims = session.read_drawing_dimensions()
+    logging.info(f"Прочитано размеров с чертежа: {len(drawing_dims)}")
     table_rows, all_tables = tm.process_table(table_path, default_range_mm=default_range_mm, table_index=table_index)
     if len(all_tables) > 1:
         logging.info("Найдено таблиц замеров: %d. Выбрана: '%s'", len(all_tables), all_tables[-1 if table_index is None else table_index].title)
